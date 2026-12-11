@@ -85,6 +85,7 @@ namespace Windows.Graphics
                     if (factory == 0)
                         throw new ArgumentException(null, nameof(factory));
 
+                    Marshal.AddRef(factory);
                     var fac = ComObject.FromPointer<ID2D1Factory>(factory);
                     if (fac == null)
                         throw new ArgumentException(null, nameof(factory));

@@ -81,7 +81,7 @@ public class SystemInformation(Assembly? assembly = null, Window? window = null,
     /// Gets the processor architecture as a string (e.g., X86, X64, Arm64).
     /// </summary>
     [Category("System")]
-    public new string ProcessorArchitecture => SystemUtilities.GetProcessorArchitecture().ToString();
+    public new string ProcessorArchitecture => RuntimeInformation.OSArchitecture.ToString();
 
     /// <summary>
     /// Gets a value indicating whether Tablet PC Pen Extensions are installed on this system.
