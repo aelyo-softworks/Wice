@@ -104,7 +104,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="DirectNAot.Extensions" Version="1.8.1" />
+		<PackageReference Include="DirectNAot.Extensions" Version="1.8.2" />
 		<PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.3.1" />
 		<PackageReference Include="WebView2Aot" Version="1.7.0" />
 	</ItemGroup>
