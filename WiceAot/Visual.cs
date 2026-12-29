@@ -1108,77 +1108,95 @@ public partial class Visual : BaseObject
     [Browsable(false)]
     public object? Data { get => GetPropertyValue(DataProperty)!; set => SetPropertyValue(DataProperty, value); }
 
+    private float _opacity = 1f;
+    private float _zoom = 1f;
+    private float _width = float.NaN;
+    private float _minWidth = float.NaN;
+    private float _maxWidth = float.NaN;
+    private float _height = float.NaN;
+    private float _minHeight = float.NaN;
+    private float _maxHeight = float.NaN;
+    private bool _isVisible = true;
+    private bool _clipChildren = true;
+    private bool _clipFromParent = true;
+    private int? _zIndex;
+    private D2D_RECT_F _margin;
+    private D2D_RECT_F _padding;
+    private Alignment _verticalAlignment = Alignment.Stretch;
+    private Alignment _horizontalAlignment = Alignment.Stretch;
+    private bool _useLayoutRounding;
+
     /// <summary>
     /// Gets or sets the opacity in [0..1].
     /// </summary>
     [Category(CategoryRender)]
-    public float Opacity { get => (float)GetPropertyValue(OpacityProperty)!; set => SetPropertyValue(OpacityProperty, value); }
+    public float Opacity { get => _opacity; set => SetPropertyValue(OpacityProperty, value); }
 
     /// <summary>
     /// Gets or sets the content zoom factor applied during measure.
     /// </summary>
     [Category(CategoryLayout)]
-    public float Zoom { get => (float)GetPropertyValue(ZoomProperty)!; set => SetPropertyValue(ZoomProperty, value); }
+    public float Zoom { get => _zoom; set => SetPropertyValue(ZoomProperty, value); }
 
     /// <summary>
     /// Gets or sets explicit width (DIPs). Use <see cref="float.NaN"/> for auto.
     /// </summary>
     [Category(CategoryLayout)]
-    public float Width { get => (float)GetPropertyValue(WidthProperty)!; set => SetPropertyValue(WidthProperty, value); }
+    public float Width { get => _width; set => SetPropertyValue(WidthProperty, value); }
 
     /// <summary>
     /// Gets or sets minimum width (DIPs).
     /// </summary>
     [Category(CategoryLayout)]
-    public float MinWidth { get => (float)GetPropertyValue(MinWidthProperty)!; set => SetPropertyValue(MinWidthProperty, value); }
+    public float MinWidth { get => _minWidth; set => SetPropertyValue(MinWidthProperty, value); }
 
     /// <summary>
     /// Gets or sets maximum width (DIPs).
     /// </summary>
     [Category(CategoryLayout)]
-    public float MaxWidth { get => (float)GetPropertyValue(MaxWidthProperty)!; set => SetPropertyValue(MaxWidthProperty, value); }
+    public float MaxWidth { get => _maxWidth; set => SetPropertyValue(MaxWidthProperty, value); }
 
     /// <summary>
     /// Gets or sets explicit height (DIPs). Use <see cref="float.NaN"/> for auto.
     /// </summary>
     [Category(CategoryLayout)]
-    public float Height { get => (float)GetPropertyValue(HeightProperty)!; set => SetPropertyValue(HeightProperty, value); }
+    public float Height { get => _height; set => SetPropertyValue(HeightProperty, value); }
 
     /// <summary>
     /// Gets or sets minimum height (DIPs).
     /// </summary>
     [Category(CategoryLayout)]
-    public float MinHeight { get => (float)GetPropertyValue(MinHeightProperty)!; set => SetPropertyValue(MinHeightProperty, value); }
+    public float MinHeight { get => _minHeight; set => SetPropertyValue(MinHeightProperty, value); }
 
     /// <summary>
     /// Gets or sets maximum height (DIPs).
     /// </summary>
     [Category(CategoryLayout)]
-    public float MaxHeight { get => (float)GetPropertyValue(MaxHeightProperty)!; set => SetPropertyValue(MaxHeightProperty, value); }
+    public float MaxHeight { get => _maxHeight; set => SetPropertyValue(MaxHeightProperty, value); }
 
     /// <summary>
     /// Gets or sets the logical visibility of this visual.
     /// </summary>
     [Category(CategoryLayout)]
-    public bool IsVisible { get => (bool)GetPropertyValue(IsVisibleProperty)!; set => SetPropertyValue(IsVisibleProperty, value); }
+    public bool IsVisible { get => _isVisible; set => SetPropertyValue(IsVisibleProperty, value); }
 
     /// <summary>
     /// Gets or sets whether this visual clips its children to its bounds.
     /// </summary>
     [Category(CategoryLayout)]
-    public bool ClipChildren { get => (bool)GetPropertyValue(ClipChildrenProperty)!; set => SetPropertyValue(ClipChildrenProperty, value); }
+    public bool ClipChildren { get => _clipChildren; set => SetPropertyValue(ClipChildrenProperty, value); }
 
     /// <summary>
     /// Gets or sets whether this visual is clipped by its parent.
     /// </summary>
     [Category(CategoryLayout)]
-    public bool ClipFromParent { get => (bool)GetPropertyValue(ClipFromParentProperty)!; set => SetPropertyValue(ClipFromParentProperty, value); }
+    public bool ClipFromParent { get => _clipFromParent; set => SetPropertyValue(ClipFromParentProperty, value); }
 
     /// <summary>
     /// Gets or sets the z-index ordering among siblings.
     /// </summary>
     [Category(CategoryLayout)]
-    public int? ZIndex { get => (int?)GetPropertyValue(ZIndexProperty); set => SetPropertyValue(ZIndexProperty, value); }
+    public int? ZIndex { get => _zIndex; set => SetPropertyValue(ZIndexProperty, value); }
 
     /// <summary>
     /// Gets or sets the ordering index used to control keyboard focus navigation among siblings.
@@ -1190,25 +1208,25 @@ public partial class Visual : BaseObject
     /// Gets or sets the outer margin applied around the content.
     /// </summary>
     [Category(CategoryLayout)]
-    public D2D_RECT_F Margin { get => (D2D_RECT_F)GetPropertyValue(MarginProperty)!; set => SetPropertyValue(MarginProperty, value); }
+    public D2D_RECT_F Margin { get => _margin; set => SetPropertyValue(MarginProperty, value); }
 
     /// <summary>
     /// Gets or sets the inner padding applied within the content.
     /// </summary>
     [Category(CategoryLayout)]
-    public D2D_RECT_F Padding { get => (D2D_RECT_F)GetPropertyValue(PaddingProperty)!; set => SetPropertyValue(PaddingProperty, value); }
+    public D2D_RECT_F Padding { get => _padding; set => SetPropertyValue(PaddingProperty, value); }
 
     /// <summary>
     /// Gets or sets the vertical alignment used when constraining height.
     /// </summary>
     [Category(CategoryLayout)]
-    public Alignment VerticalAlignment { get => (Alignment)GetPropertyValue(VerticalAlignmentProperty)!; set => SetPropertyValue(VerticalAlignmentProperty, value); }
+    public Alignment VerticalAlignment { get => _verticalAlignment; set => SetPropertyValue(VerticalAlignmentProperty, value); }
 
     /// <summary>
     /// Gets or sets the horizontal alignment used when constraining width.
     /// </summary>
     [Category(CategoryLayout)]
-    public Alignment HorizontalAlignment { get => (Alignment)GetPropertyValue(HorizontalAlignmentProperty)!; set => SetPropertyValue(HorizontalAlignmentProperty, value); }
+    public Alignment HorizontalAlignment { get => _horizontalAlignment; set => SetPropertyValue(HorizontalAlignmentProperty, value); }
 
     /// <summary>
     /// Gets or sets whether this visual can receive keyboard focus.
@@ -1226,7 +1244,7 @@ public partial class Visual : BaseObject
     /// Gets or sets whether layout rounding is applied to the arranged rectangle.
     /// </summary>
     [Category(CategoryLayout)]
-    public bool UseLayoutRounding { get => (bool)GetPropertyValue(UseLayoutRoundingProperty)!; set => SetPropertyValue(UseLayoutRoundingProperty, value); }
+    public bool UseLayoutRounding { get => _useLayoutRounding; set => SetPropertyValue(UseLayoutRoundingProperty, value); }
 
     /// <summary>
     /// Gets or sets whether the pointer is currently over this visual.
@@ -2241,6 +2259,13 @@ public partial class Visual : BaseObject
         }
 
         Window = null;
+        _cachedInsetClip = null;
+        _cachedInsetRight = 0;
+        _cachedInsetBottom = 0;
+        _hasLastClippedSize = false;
+        _lastHitTestTree = null;
+        _lastHitTestBounds = D2D_RECT_F.Invalid;
+        _lastCompositionVisible = false;
 
         var visual = CompositionVisual;
         CompositionVisual = null;
@@ -2775,6 +2800,8 @@ public partial class Visual : BaseObject
         if (!base.SetPropertyValue(property, value, options))
             return false;
 
+        SyncCachedProperty(property, TryGetPropertyValue(property, out var storedValue) ? storedValue : property.DefaultValue);
+
         //#if DEBUG
         //            Application.Trace(this + " <" + property.Name + "> new value: " + value);
         //#endif
@@ -2803,6 +2830,37 @@ public partial class Visual : BaseObject
             Invalidate(im, new PropertyInvalidateReason(property));
         }
         return true;
+    }
+
+    /// <inheritdoc/>
+    protected override bool ResetPropertyValue(BaseObjectProperty property, out object? value)
+    {
+        if (!base.ResetPropertyValue(property, out value))
+            return false;
+
+        SyncCachedProperty(property, property.DefaultValue);
+        return true;
+    }
+
+    private void SyncCachedProperty(BaseObjectProperty property, object? value)
+    {
+        if (property == WidthProperty) _width = (float)value!;
+        else if (property == HeightProperty) _height = (float)value!;
+        else if (property == MinWidthProperty) _minWidth = (float)value!;
+        else if (property == MaxWidthProperty) _maxWidth = (float)value!;
+        else if (property == MinHeightProperty) _minHeight = (float)value!;
+        else if (property == MaxHeightProperty) _maxHeight = (float)value!;
+        else if (property == MarginProperty) _margin = (D2D_RECT_F)value!;
+        else if (property == PaddingProperty) _padding = (D2D_RECT_F)value!;
+        else if (property == IsVisibleProperty) _isVisible = (bool)value!;
+        else if (property == HorizontalAlignmentProperty) _horizontalAlignment = (Alignment)value!;
+        else if (property == VerticalAlignmentProperty) _verticalAlignment = (Alignment)value!;
+        else if (property == OpacityProperty) _opacity = (float)value!;
+        else if (property == ZoomProperty) _zoom = (float)value!;
+        else if (property == ClipChildrenProperty) _clipChildren = (bool)value!;
+        else if (property == ClipFromParentProperty) _clipFromParent = (bool)value!;
+        else if (property == UseLayoutRoundingProperty) _useLayoutRounding = (bool)value!;
+        else if (property == ZIndexProperty) _zIndex = (int?)value;
     }
 
     /// <summary>
@@ -3341,11 +3399,20 @@ public partial class Visual : BaseObject
         rc.Height = height;
     }
 
+    internal IQuadTree<Visual>? _lastHitTestTree;
+    internal D2D_RECT_F _lastHitTestBounds = D2D_RECT_F.Invalid;
+    internal bool _lastCompositionVisible;
+
     private bool SetVisibility(ContainerVisual cv, bool visible)
     {
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.IsVisible))
         {
             cv.IsVisible = visible;
+            _lastCompositionVisible = visible;
+        }
+        else
+        {
+            _lastCompositionVisible = cv.IsVisible;
         }
 
         if (!visible)
@@ -3371,6 +3438,19 @@ public partial class Visual : BaseObject
         // do nothing by default
     }
 
+    internal Vector2 _lastCompositionSize;
+    internal Vector3 _lastCompositionOffset;
+    internal Vector2 _lastClippedSize;
+    internal bool _hasLastClippedSize;
+    private InsetClip? _cachedInsetClip;
+    private float _cachedInsetRight;
+    private float _cachedInsetBottom;
+
+    /// <summary>
+    /// Gets a value indicating whether a derived class manages its own custom <see cref="Windows.UI.Composition.Visual.Clip"/>.
+    /// </summary>
+    protected virtual bool UsesCustomClip => false;
+
     /// <summary>
     /// Sets the composition visual size and offset from the current <see cref="RelativeRenderRect"/>
     /// and <see cref="RenderOffset"/> unless those parts are suspended.
@@ -3383,16 +3463,22 @@ public partial class Visual : BaseObject
         var rr = RelativeRenderRect;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size))
         {
-            visual.Size = rr.Size.ToVector2();
+            var size = rr.Size.ToVector2();
+            visual.Size = size;
+            _lastCompositionSize = size;
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Offset))
         {
-            visual.Offset = RenderOffset + new Vector3(rr.left, rr.top, 0);
+            var offset = RenderOffset + new Vector3(rr.left, rr.top, 0);
+            visual.Offset = offset;
+            _lastCompositionOffset = offset;
         }
     }
 
-    internal void InternalRender()
+    internal void InternalRender() => InternalRender(false);
+
+    internal virtual void InternalRender(bool forceSurfaceRedraw)
     {
         Render();
         OnRendered(this, EventArgs.Empty);
@@ -3422,27 +3508,40 @@ public partial class Visual : BaseObject
 
         SetCompositionVisualSizeAndOffset(cv);
 
-        if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Clip) && FinalClipFromParent)
+        var cvSize = SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size) ? cv.Size : _lastCompositionSize;
+        var cvOffset = SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Offset) ? cv.Offset : _lastCompositionOffset;
+        _lastCompositionSize = cvSize;
+        _lastCompositionOffset = cvOffset;
+
+        var clipRight = 0f;
+        var clipBottom = 0f;
+        if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Clip) && FinalClipFromParent && !UsesCustomClip)
         {
-            InsetClip? clip = null;
+            var deltax = 0f;
+            var deltay = 0f;
 
             // note the Window (root parent of all) implicitely clips
             var parent = Parent;
             if (parent != null && parent.CompositionVisual != null && parent.ClipChildren)
             {
-                var newWidth = cv.Size.X;
-                var newHeight = cv.Size.Y;
-                var offset = cv.Offset;
-                var pcv = parent.CompositionVisual.Size;
-
-                // add parent clip
-                if (parent.CompositionVisual.Clip is InsetClip pclip)
+                var newWidth = cvSize.X;
+                var newHeight = cvSize.Y;
+                Vector2 pcv;
+                if (!parent.SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Clip) && parent._hasLastClippedSize)
                 {
-                    pcv.X -= pclip.RightInset;
-                    pcv.Y -= pclip.BottomInset;
+                    pcv = parent._lastClippedSize;
+                }
+                else
+                {
+                    pcv = parent.CompositionVisual.Size;
+                    if (parent.CompositionVisual.Clip is InsetClip pclip)
+                    {
+                        pcv.X -= pclip.RightInset;
+                        pcv.Y -= pclip.BottomInset;
+                    }
                 }
 
-                var deltax = offset.X + newWidth - pcv.X;
+                deltax = cvOffset.X + newWidth - pcv.X;
                 if (deltax > 0)
                 {
                     newWidth -= deltax;
@@ -3454,7 +3553,7 @@ public partial class Visual : BaseObject
                     deltax = 0;
                 }
 
-                var deltay = offset.Y + newHeight - pcv.Y;
+                deltay = cvOffset.Y + newHeight - pcv.Y;
                 if (deltay > 0)
                 {
                     newHeight -= deltay;
@@ -3465,29 +3564,47 @@ public partial class Visual : BaseObject
                 {
                     deltay = 0;
                 }
-
-                if (deltax != 0 || deltay != 0)
-                {
-                    clip = Compositor?.CreateInsetClip(0, 0, deltax, deltay);
-                }
             }
 
-            if (clip != null)
+            if (deltax != 0 || deltay != 0 || ClipChildren)
             {
-                cv.Clip = clip;
-            }
-            else if (ClipChildren)
-            {
-                if (cv.Clip is not InsetClip existing || existing.LeftInset != 0 || existing.TopInset != 0 || existing.RightInset != 0 || existing.BottomInset != 0)
+                clipRight = deltax;
+                clipBottom = deltay;
+                if (_cachedInsetClip != null)
                 {
-                    cv.Clip = Compositor?.CreateInsetClip(); // 0,0,0,0
+                    if (_cachedInsetRight != deltax)
+                    {
+                        _cachedInsetClip.RightInset = deltax;
+                        _cachedInsetRight = deltax;
+                    }
+                    if (_cachedInsetBottom != deltay)
+                    {
+                        _cachedInsetClip.BottomInset = deltay;
+                        _cachedInsetBottom = deltay;
+                    }
+                }
+                else
+                {
+                    _cachedInsetClip = Compositor?.CreateInsetClip(0, 0, deltax, deltay);
+                    _cachedInsetRight = deltax;
+                    _cachedInsetBottom = deltay;
+                    if (_cachedInsetClip != null)
+                    {
+                        cv.Clip = _cachedInsetClip;
+                    }
                 }
             }
-            else if (cv.Clip != null)
+            else if (_cachedInsetClip != null || cv.Clip != null)
             {
+                _cachedInsetClip = null;
+                _cachedInsetRight = 0;
+                _cachedInsetBottom = 0;
                 cv.Clip = null;
             }
         }
+
+        _lastClippedSize = new Vector2(cvSize.X - clipRight, cvSize.Y - clipBottom);
+        _hasLastClippedSize = true;
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.ZIndex))
         {
@@ -3495,20 +3612,35 @@ public partial class Visual : BaseObject
         }
 
         // scale
+        var scale = RenderScale;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Scale))
         {
-            cv.Scale = RenderScale;
+            cv.Scale = scale;
+        }
+        else
+        {
+            scale = cv.Scale;
         }
 
         // rotation
+        var rotAngleDeg = RenderRotationAngle;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.RotationAngle))
         {
-            cv.RotationAngleInDegrees = RenderRotationAngle;
+            cv.RotationAngleInDegrees = rotAngleDeg;
+        }
+        else
+        {
+            rotAngleDeg = cv.RotationAngleInDegrees;
         }
 
+        var rotAxis = RenderRotationAxis;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.RotationAxis))
         {
-            cv.RotationAxis = RenderRotationAxis;
+            cv.RotationAxis = rotAxis;
+        }
+        else if (rotAngleDeg != 0)
+        {
+            rotAxis = cv.RotationAxis;
         }
 
         // transform
@@ -3525,9 +3657,9 @@ public partial class Visual : BaseObject
             // transform bounds using render/composition transformations
             // note we don't support full hittesting (rotation, geometries, etc.)
 
-            if (cv.Scale.X != 1 || cv.Scale.Y != 1)
+            if (scale.X != 1 || scale.Y != 1)
             {
-                var tx = Matrix4x4.CreateScale(cv.Scale);
+                var tx = Matrix4x4.CreateScale(scale);
                 renderBounds = renderBounds.TransformToBounds(ref tx);
             }
 
@@ -3541,22 +3673,20 @@ public partial class Visual : BaseObject
                     renderBounds.bottom + renderOffset.Y);
             }
 
-            if (cv.RotationAngle != 0)
+            if (rotAngleDeg != 0)
             {
-                var tx = Matrix4x4.CreateFromAxisAngle(cv.RotationAxis, cv.RotationAngle);
+                var rotAngleRad = rotAngleDeg * (float)(Math.PI / 180.0);
+                var tx = Matrix4x4.CreateFromAxisAngle(rotAxis, rotAngleRad);
                 if (tm.HasValue)
                 {
                     tx *= tm.Value;
                 }
                 renderBounds = renderBounds.TransformToBounds(ref tx);
             }
-            else
+            else if (tm.HasValue)
             {
-                if (tm.HasValue)
-                {
-                    var tx = tm.Value;
-                    renderBounds = renderBounds.TransformToBounds(ref tx);
-                }
+                var tx = tm.Value;
+                renderBounds = renderBounds.TransformToBounds(ref tx);
             }
 
             if (!renderBounds.IsEmpty)

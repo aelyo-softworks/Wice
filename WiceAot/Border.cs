@@ -174,6 +174,29 @@ public partial class Border : RenderVisual, IOneChildParent
         }
     }
 
+    private CompositionRoundedRectangleGeometry? _roundedClipGeometry;
+    private CompositionGeometricClip? _roundedClip;
+
+    /// <inheritdoc/>
+    protected override bool UsesD2DSurface => BorderThickness.ToZero() != 0 || CornerRadius.IsNotZero();
+
+    /// <inheritdoc/>
+    protected override bool UsesCustomClip => ClipChildren && CornerRadius.IsNotZero();
+
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        if (CompositionVisual != null && _roundedClip != null && ReferenceEquals(CompositionVisual.Clip, _roundedClip))
+        {
+            CompositionVisual.Clip = null;
+        }
+        _roundedClip?.Dispose();
+        _roundedClip = null;
+        _roundedClipGeometry?.Dispose();
+        _roundedClipGeometry = null;
+        base.OnDetachingFromComposition(sender, e);
+    }
+
     /// <inheritdoc/>
     protected override void Render()
     {
@@ -186,11 +209,44 @@ public partial class Border : RenderVisual, IOneChildParent
             {
                 // note this is not visually perfect as clipping is done by Windows.UI.Composition
                 // while rendering is done by D2D and both do not 100% agree on what's a radius
-                var geometry = Compositor.CreateRoundedRectangleGeometry();
-                geometry.CornerRadius = radius;
-                geometry.Size = RenderSize.ToVector2();
-                CompositionVisual.Clip = Compositor.CreateGeometricClip(geometry);
+                var size = RenderSize.ToVector2();
+                if (_roundedClipGeometry == null || _roundedClip == null)
+                {
+                    _roundedClipGeometry = Compositor.CreateRoundedRectangleGeometry();
+                    _roundedClipGeometry.CornerRadius = radius;
+                    _roundedClipGeometry.Size = size;
+                    _roundedClip = Compositor.CreateGeometricClip(_roundedClipGeometry);
+                    CompositionVisual.Clip = _roundedClip;
+                }
+                else
+                {
+                    if (_roundedClipGeometry.CornerRadius != radius)
+                    {
+                        _roundedClipGeometry.CornerRadius = radius;
+                    }
+                    if (_roundedClipGeometry.Size != size)
+                    {
+                        _roundedClipGeometry.Size = size;
+                    }
+                    if (!ReferenceEquals(CompositionVisual.Clip, _roundedClip))
+                    {
+                        CompositionVisual.Clip = _roundedClip;
+                    }
+                }
+                return;
             }
+        }
+
+        if (_roundedClip != null)
+        {
+            if (CompositionVisual != null && ReferenceEquals(CompositionVisual.Clip, _roundedClip))
+            {
+                CompositionVisual.Clip = null;
+            }
+            _roundedClip.Dispose();
+            _roundedClip = null;
+            _roundedClipGeometry?.Dispose();
+            _roundedClipGeometry = null;
         }
     }
 
@@ -226,7 +282,7 @@ public partial class Border : RenderVisual, IOneChildParent
     {
         // using D2D cancels Windows.UI.Composition animations, so avoid when possible...
         // note however that this means we currently don't support animations on borders with cornerradius or borderthickness set
-        if (BorderThickness.ToZero() == 0 && CornerRadius.IsZero())
+        if (!UsesD2DSurface)
             return;
 
         base.RenderD2DSurface(creationOptions, rect);

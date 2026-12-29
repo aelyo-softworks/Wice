@@ -137,16 +137,22 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     /// <inheritdoc />
     protected override D2D_SIZE_F MeasureCore(D2D_SIZE_F constraint)
     {
-        var children = VisibleChildren.ToArray();
-        if (children.Length == 0)
-            return base.MeasureCore(constraint);
-
+        var children = Children;
+        var hasVisible = false;
         var childConstraint = new D2D_SIZE_F(constraint.width, float.PositiveInfinity);
         var maxChildDesiredWidth = 0f;
         var height = 0f;
 
-        foreach (var child in children.Where(c => c.Parent != null))
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible)
+                continue;
+
+            hasVisible = true;
+            if (child.Parent == null)
+                continue;
+
             child.Measure(childConstraint);
             var childDesiredSize = child.DesiredSize;
 
@@ -158,38 +164,51 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             height += childDesiredSize.height;
         }
 
+        if (!hasVisible)
+            return base.MeasureCore(constraint);
+
         return new D2D_SIZE_F(maxChildDesiredWidth, height);
     }
 
     /// <inheritdoc />
     protected override void ArrangeCore(D2D_RECT_F finalRect)
     {
-        if (IntegralHeight)
+        var children = Children;
+        Visual? firstVisible = null;
+        for (var i = 0; i < children.Count; i++)
         {
-            var first = VisibleChildren.FirstOrDefault();
-            if (first != null && first.DesiredSize.height > 0)
+            if (children[i].IsVisible)
             {
-                var mod = finalRect.Height % first.DesiredSize.height;
-                if (mod != 0)
-                {
-                    finalRect = new D2D_RECT_F(finalRect.left, finalRect.top, finalRect.right, finalRect.bottom - mod);
-                }
+                firstVisible = children[i];
+                break;
             }
         }
 
-        var children = VisibleChildren.ToArray();
-        if (children.Length == 0)
+        if (firstVisible == null)
         {
             base.ArrangeCore(finalRect);
             return;
+        }
+
+        if (IntegralHeight && firstVisible.DesiredSize.height > 0)
+        {
+            var mod = finalRect.Height % firstVisible.DesiredSize.height;
+            if (mod != 0)
+            {
+                finalRect = new D2D_RECT_F(finalRect.left, finalRect.top, finalRect.right, finalRect.bottom - mod);
+            }
         }
 
         var finalSize = finalRect.Size;
         var top = 0f;
         var width = finalSize.width;
 
-        foreach (var child in children.Where(c => c.Parent != null))
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var h = child.DesiredSize.height;
             var bounds = D2D_RECT_F.Sized(0, top, width, h);
             child.Arrange(bounds);

@@ -218,9 +218,13 @@ public partial class Canvas : Visual
     internal static D2D_SIZE_F MeasureCore(Visual visual, D2D_SIZE_F constraint, DimensionOptions sizeToContent)
     {
         D2D_RECT_F? rect = null;
-        var children = visual.VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = visual.Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var childConstraint = D2D_SIZE_F.PositiveInfinity;
             if (child.HorizontalAlignment == Alignment.Stretch && constraint.width.IsSet())
             {
@@ -263,9 +267,13 @@ public partial class Canvas : Visual
     internal static void ArrangeCore(Visual visual, D2D_RECT_F finalRect)
     {
         var finalSize = finalRect.Size;
-        var children = visual.VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = visual.Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var childRect = GetRect(finalSize, child);
             if (childRect.IsSet)
             {

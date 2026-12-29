@@ -123,7 +123,9 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     public event PropertyChangingEventHandler? PropertyChanging;
 
     private string? _name;
-    private Lazy<string?> _fullName;
+    private string? _fullName;
+    private bool _fullNameComputed;
+    private ConcurrentDictionary<int, object?>? _values;
 
     /// <summary>
     /// Initializes a new instance, assigning a unique <see cref="Id"/> and registering it for lookup.
@@ -133,8 +135,6 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
 #if DEBUG
         _name = GetType().Name;
 #endif
-        _fullName = new Lazy<string?>(GetFullName, true);
-        Values = new ConcurrentDictionary<int, object?>();
         Id = Interlocked.Increment(ref _id);
         _objectsById[Id] = new WeakReference<BaseObject>(this);
         if ((Id & 0xFFF) == 0)
@@ -148,10 +148,21 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     public int Id { get; }
 
     /// <summary>
-    /// Full, possibly computed display name for this instance. Backed by a lazy that is reset when <see cref="Name"/> changes.
+    /// Full, possibly computed display name for this instance. Cached lazily and reset when <see cref="Name"/> changes.
     /// </summary>
     [Browsable(false)]
-    public string? FullName => _fullName.Value;
+    public string? FullName
+    {
+        get
+        {
+            if (!_fullNameComputed)
+            {
+                _fullName = GetFullName();
+                _fullNameComputed = true;
+            }
+            return _fullName;
+        }
+    }
 
     /// <summary>
     /// Optional user-friendly name. Defaults to the type name in DEBUG builds.
@@ -166,7 +177,8 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
                 return;
 
             _name = value;
-            _fullName = new Lazy<string?>(GetFullName, true);
+            _fullName = null;
+            _fullNameComputed = false;
             OnPropertyChanged();
         }
     }
@@ -179,7 +191,7 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     /// <summary>
     /// Internal property bag storing values keyed by <see cref="BaseObjectProperty.Id"/>.
     /// </summary>
-    protected ConcurrentDictionary<int, object?> Values { get; }
+    protected ConcurrentDictionary<int, object?> Values => _values ?? LazyInitializer.EnsureInitialized(ref _values, static () => new ConcurrentDictionary<int, object?>())!;
 
     /// <summary>
     /// When true, <see cref="OnPropertyChanging(string?)"/> is raised for compatible operations in <see cref="SetPropertyValue"/>.
@@ -339,15 +351,19 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     {
         ExceptionExtensions.ThrowIfNull(source, nameof(source));
         var changed = false;
-        foreach (var kv in source.Values)
+        var sourceValues = source._values;
+        if (sourceValues != null)
         {
-            var prop = BaseObjectProperty.GetById(kv.Key);
-            if (prop == null)
-                continue;
-
-            if (SetPropertyValue(prop, kv.Value, options))
+            foreach (var kv in sourceValues)
             {
-                changed = true;
+                var prop = BaseObjectProperty.GetById(kv.Key);
+                if (prop == null)
+                    continue;
+
+                if (SetPropertyValue(prop, kv.Value, options))
+                {
+                    changed = true;
+                }
             }
         }
 
@@ -367,8 +383,12 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     protected virtual bool IsPropertyValueSet(BaseObjectProperty property)
     {
         ExceptionExtensions.ThrowIfNull(property, nameof(property));
+        var values = _values;
+        if (values == null)
+            return false;
+
         property = BaseObjectProperty.GetFinal(GetType(), property);
-        return Values.ContainsKey(property.Id);
+        return values.ContainsKey(property.Id);
     }
 
     /// <summary>
@@ -380,7 +400,8 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     {
         ExceptionExtensions.ThrowIfNull(property, nameof(property));
         property = BaseObjectProperty.GetFinal(GetType(), property);
-        if (!TryGetPropertyValue(property, out var value))
+        var values = _values;
+        if (values == null || !values.TryGetValue(property.Id, out var value))
             return property.DefaultValue;
 
         return value;
@@ -395,8 +416,15 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     protected virtual bool TryGetPropertyValue(BaseObjectProperty property, out object? value)
     {
         ExceptionExtensions.ThrowIfNull(property, nameof(property));
+        var values = _values;
+        if (values == null)
+        {
+            value = null;
+            return false;
+        }
+
         property = BaseObjectProperty.GetFinal(GetType(), property);
-        return Values.TryGetValue(property.Id, out value);
+        return values.TryGetValue(property.Id, out value);
     }
 
     /// <summary>
@@ -412,12 +440,18 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     /// <param name="property">The property descriptor.</param>
     /// <param name="value">When this method returns, contains the removed value if present.</param>
     /// <returns><see langword="true"/> if a value was removed; otherwise, <see langword="false"/>.</returns>
-    protected virtual bool ResetPropertyValue(BaseObjectProperty property, out object? value
-    )
+    protected virtual bool ResetPropertyValue(BaseObjectProperty property, out object? value)
     {
         ExceptionExtensions.ThrowIfNull(property, nameof(property));
+        var values = _values;
+        if (values == null)
+        {
+            value = null;
+            return false;
+        }
+
         property = BaseObjectProperty.GetFinal(GetType(), property);
-        return Values.TryRemove(property.Id, out value);
+        return values.TryRemove(property.Id, out value);
     }
 
     /// <summary>

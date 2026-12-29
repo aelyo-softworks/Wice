@@ -111,9 +111,13 @@ public partial class UniformGrid : RenderVisual
         var maxChildDesiredWidth = 0f;
         var maxChildDesiredHeight = 0f;
 
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             child.Measure(childConstraint);
             var childDesiredSize = child.DesiredSize;
 
@@ -155,9 +159,13 @@ public partial class UniformGrid : RenderVisual
         var width = finalSize.width / cols;
         var height = finalSize.height / rows;
 
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var bounds = D2D_RECT_F.Sized(left.Floor(), top.Floor(), width.Ceiling(), height.Ceiling());
             child.Arrange(bounds);
             left += width + colsLine;

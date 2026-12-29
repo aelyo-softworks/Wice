@@ -7,6 +7,7 @@ using Wice.Effects;
 using Wice.Interop;
 using Wice.Utilities;
 using Windows.Graphics.Effects;
+using Comp = Windows.UI.Composition;
 using Xunit;
 
 namespace WiceAot.UnitTests;
@@ -22,6 +23,24 @@ public class Phase3And4Tests
     {
         public void SetSourceAt(int index, IGraphicsEffectSource? src) => SetSource(index, src);
         public IGraphicsEffectSource? GetSourceAt(int index) => GetSource(index);
+    }
+
+    private sealed class CountingRenderVisual : RenderVisual
+    {
+        public int RenderCoreCount { get; private set; }
+
+        protected override void RenderCore(RenderContext context)
+        {
+            RenderCoreCount++;
+            base.RenderCore(context);
+        }
+    }
+
+    private sealed class PropertyResetVisual : Visual
+    {
+        public void ResetWidth() => ResetPropertyValue(WidthProperty);
+        public void ResetMargin() => ResetPropertyValue(MarginProperty);
+        public void ResetIsVisible() => ResetPropertyValue(IsVisibleProperty);
     }
 
     [Fact]
@@ -423,6 +442,136 @@ public class Phase3And4Tests
     }
 
     private static LPARAM MakeLParam(int x, int y) => new() { Value = (nint)((y << 16) | (x & 0xFFFF)) };
+
+    [Fact]
+    public void RenderVisual_ReusesGpuSurfaceAndSkipsRedrawOnScroll_WhilePlainBorderKeepsColorBrush()
+    {
+        var originalExitAll = Application.ExitAllOnLastWindowRemoved;
+        Application.ExitAllOnLastWindowRemoved = false;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var app = new Application { ExitOnLastWindowRemoved = false };
+                var win = new Window();
+                try
+                {
+                    win.ResizeClient(600, 300);
+                    _ = win.Native;
+                    _ = win.CompositionDevice;
+
+                    var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                    win.Children.Add(sv);
+
+                    var stack = new Stack { LastChildFill = false };
+                    sv.Child = stack;
+
+                    var rv = new CountingRenderVisual { Width = 200, Height = 100, BackgroundColor = D3DCOLORVALUE.LightBlue };
+                    var tb = new TextBox { Text = "Hello Wice Performance", Width = 300, Height = 40 };
+                    var plainBorder = new Border { Width = 200, Height = 40 };
+                    var strokedBorder = new Border { Width = 200, Height = 40, BorderThickness = 2, BorderBrush = new SolidColorBrush(D3DCOLORVALUE.DarkGray) };
+                    var spacer = new Border { Width = 200, Height = 800 };
+
+                    stack.Children.Add(rv);
+                    stack.Children.Add(tb);
+                    stack.Children.Add(plainBorder);
+                    stack.Children.Add(strokedBorder);
+                    stack.Children.Add(spacer);
+
+                    plainBorder.RenderBrush = win.Compositor!.CreateColorBrush(D3DCOLORVALUE.Orange.ToColor());
+
+                    Pump(60);
+
+                    Assert.Equal(1, rv.RenderCoreCount);
+                    var rvSprite = Assert.IsType<Comp.SpriteVisual>(rv.CompositionVisual);
+                    var rvBrush1 = Assert.IsType<Comp.CompositionSurfaceBrush>(rvSprite.Brush);
+                    var rvSurface1 = Assert.IsType<Comp.CompositionDrawingSurface>(rvBrush1.Surface);
+
+                    var tbSprite = Assert.IsType<Comp.SpriteVisual>(tb.CompositionVisual);
+                    var tbBrush1 = Assert.IsType<Comp.CompositionSurfaceBrush>(tbSprite.Brush);
+                    var tbSurface1 = Assert.IsType<Comp.CompositionDrawingSurface>(tbBrush1.Surface);
+
+                    var plainSprite = Assert.IsType<Comp.SpriteVisual>(plainBorder.CompositionVisual);
+                    Assert.IsType<Comp.CompositionColorBrush>(plainSprite.Brush);
+
+                    // Scroll multiple times: D2D surfaces must NOT redraw and brushes/surfaces must be preserved
+                    sv.VerticalOffset = 40;
+                    Pump(40);
+                    sv.VerticalOffset = 80;
+                    Pump(40);
+
+                    Assert.Equal(1, rv.RenderCoreCount);
+                    Assert.Same(rvBrush1, rvSprite.Brush);
+                    Assert.Same(rvSurface1, ((Comp.CompositionSurfaceBrush)rvSprite.Brush!).Surface);
+                    Assert.Same(tbBrush1, tbSprite.Brush);
+                    Assert.Same(tbSurface1, ((Comp.CompositionSurfaceBrush)tbSprite.Brush!).Surface);
+                    Assert.IsType<Comp.CompositionColorBrush>(plainSprite.Brush);
+
+                    // Explicit Render invalidation: must redraw, AND reuse the exact same GPU surface & brush
+                    rv.Invalidate(VisualPropertyInvalidateModes.Render);
+                    Pump(40);
+                    Assert.Equal(2, rv.RenderCoreCount);
+                    Assert.Same(rvBrush1, rvSprite.Brush);
+                    Assert.Same(rvSurface1, ((Comp.CompositionSurfaceBrush)rvSprite.Brush!).Surface);
+
+                    // Size change: must redraw and resize the same GPU surface in-place
+                    rv.Width = 250;
+                    Pump(40);
+                    Assert.Equal(3, rv.RenderCoreCount);
+                    Assert.Same(rvBrush1, rvSprite.Brush);
+                    Assert.Same(rvSurface1, ((Comp.CompositionSurfaceBrush)rvSprite.Brush!).Surface);
+                }
+                finally
+                {
+                    win.Destroy();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        Application.ExitAllOnLastWindowRemoved = originalExitAll;
+
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [Fact]
+    public void Visual_CachedHotProperties_StaySynchronizedWithConversionAndReset()
+    {
+        var v = new PropertyResetVisual();
+        Assert.True(float.IsNaN(v.Width));
+        Assert.True(v.IsVisible);
+        Assert.Equal(Alignment.Stretch, v.HorizontalAlignment);
+
+        v.Width = 123f;
+        Assert.Equal(123f, v.Width);
+
+        // Negative width is rejected by ValidateWidthOrHeight and cached _width stays untouched
+        Assert.Throws<ArgumentOutOfRangeException>(() => v.Width = -10f);
+        Assert.Equal(123f, v.Width);
+
+        v.Width = 50f;
+        Assert.Equal(50f, v.Width);
+        v.ResetWidth();
+        Assert.True(float.IsNaN(v.Width));
+
+        v.Margin = D2D_RECT_F.Thickness(4, 8, 12, 16);
+        Assert.Equal(D2D_RECT_F.Thickness(4, 8, 12, 16), v.Margin);
+        v.ResetMargin();
+        Assert.Equal(new D2D_RECT_F(), v.Margin);
+
+        v.IsVisible = false;
+        Assert.False(v.IsVisible);
+        v.ResetIsVisible();
+        Assert.True(v.IsVisible);
+    }
 
     private static void Pump(int ms)
     {

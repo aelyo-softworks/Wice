@@ -59,9 +59,16 @@ public partial class Stack : Visual
         var height = 0f;
 
         var sizeConstraint = constraint;
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        var visibleCount = 0;
+        var orientation = Orientation;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
+            visibleCount++;
             child.Measure(sizeConstraint);
             var childSize = child.DesiredSize;
 
@@ -79,7 +86,7 @@ public partial class Stack : Visual
 
             var childRect = Canvas.GetRect(parentSize, child);
 
-            if (Orientation == Orientation.Horizontal)
+            if (orientation == Orientation.Horizontal)
             {
                 // Stack accumulates width; height is the max of children's bottom edges.
                 width += childRect.Width;
@@ -96,17 +103,17 @@ public partial class Stack : Visual
         }
 
         // Apply spacing (outer padding and inter-item gaps).
-        if (children.Length > 0)
+        if (visibleCount > 0)
         {
             var spacing = Spacing;
-            if (Orientation == Orientation.Horizontal)
+            if (orientation == Orientation.Horizontal)
             {
-                width += spacing.width * (children.Length + 1);
+                width += spacing.width * (visibleCount + 1);
                 height += spacing.height * 2;
             }
             else
             {
-                height += spacing.height * (children.Length + 1);
+                height += spacing.height * (visibleCount + 1);
                 width += spacing.width * 2;
             }
         }
@@ -119,25 +126,40 @@ public partial class Stack : Visual
     {
         var position = 0f;
         var finalSize = finalRect.Size;
-        var children = VisibleChildren.ToArray();
+        var children = Children;
+        var visibleCount = 0;
+        for (var j = 0; j < children.Count; j++)
+        {
+            if (children[j].IsVisible)
+            {
+                visibleCount++;
+            }
+        }
+
         var lastChildFill = LastChildFill;
-        var noFillCount = children.Length - (lastChildFill ? 1 : 0);
+        var noFillCount = visibleCount - (lastChildFill ? 1 : 0);
         var spacing = Spacing;
-        for (var i = 0; i < children.Length; i++)
+        var orientation = Orientation;
+        var visibleIdx = 0;
+        for (var i = 0; i < children.Count; i++)
         {
             if (position.IsMinOrMax())
                 break;
 
             var child = children[i];
+            if (!child.IsVisible)
+                continue;
+
+            var vi = visibleIdx++;
             if (child.Parent == null)
                 continue;
 
             var rc = Canvas.GetRect(finalSize, child);
             D2D_RECT_F childRect;
-            if (Orientation == Orientation.Horizontal)
+            if (orientation == Orientation.Horizontal)
             {
                 // Non-last children with zero desired width are skipped.
-                if (i < noFillCount)
+                if (vi < noFillCount)
                 {
                     if (child.DesiredSize.width == 0)
                         continue;
@@ -146,8 +168,8 @@ public partial class Stack : Visual
                 childRect = D2D_RECT_F.Sized(position, rc.top, rc.Width, rc.Height);
 
                 // Horizontal gaps: before first and between children; vertical padding once per side.
-                childRect.left += spacing.width * (i + 1);
-                childRect.right += spacing.width * (i + 1);
+                childRect.left += spacing.width * (vi + 1);
+                childRect.right += spacing.width * (vi + 1);
                 childRect.top += spacing.height;
                 childRect.bottom -= spacing.height;
 
@@ -157,7 +179,7 @@ public partial class Stack : Visual
             else
             {
                 // Non-last children with zero desired height are skipped.
-                if (i < noFillCount)
+                if (vi < noFillCount)
                 {
                     if (child.DesiredSize.height == 0)
                         continue;
@@ -166,8 +188,8 @@ public partial class Stack : Visual
                 childRect = D2D_RECT_F.Sized(rc.left, position, rc.Width, rc.Height);
 
                 // Vertical gaps: before first and between children; horizontal padding once per side.
-                childRect.top += spacing.height * (i + 1);
-                childRect.bottom += spacing.height * (i + 1);
+                childRect.top += spacing.height * (vi + 1);
+                childRect.bottom += spacing.height * (vi + 1);
                 childRect.left += spacing.width;
                 childRect.right -= spacing.width;
 

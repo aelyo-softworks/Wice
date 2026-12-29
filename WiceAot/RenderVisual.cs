@@ -15,6 +15,19 @@ public abstract class RenderVisual : Visual
 
     private float? _widthMaxed;
     private float? _heightMaxed;
+    private bool _surfaceDirty = true;
+    private bool _hasOwnedSurface;
+    private Vector2 _lastSurfaceSize;
+    private float? _lastWidthMaxed;
+    private float? _lastHeightMaxed;
+    private int _lastDeviceGeneration = -1;
+    private bool _forceSurfaceRedraw;
+
+    /// <summary>
+    /// Gets a value indicating whether this visual renders into a Direct2D drawing surface
+    /// rather than relying on <see cref="Visual.RenderBrushes"/> composition brushes.
+    /// </summary>
+    protected virtual bool UsesD2DSurface => true;
 
     /// <summary>
     /// Initializes a new instance of <see cref="RenderVisual"/>.
@@ -98,6 +111,64 @@ public abstract class RenderVisual : Visual
     }
 
     /// <inheritdoc/>
+    public override void Invalidate(VisualPropertyInvalidateModes modes, InvalidateReason? reason = null)
+    {
+        if (modes != VisualPropertyInvalidateModes.None)
+        {
+            _surfaceDirty = true;
+        }
+        base.Invalidate(modes, reason);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnAttachedToComposition(object? sender, EventArgs e)
+    {
+        _surfaceDirty = true;
+        _hasOwnedSurface = false;
+        _lastDeviceGeneration = -1;
+        base.OnAttachedToComposition(sender, e);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        DisposeOwnedSurfaceBrush();
+        _surfaceDirty = true;
+        _lastDeviceGeneration = -1;
+        base.OnDetachingFromComposition(sender, e);
+    }
+
+    private void DisposeOwnedSurfaceBrush()
+    {
+        if (!_hasOwnedSurface)
+            return;
+
+        _hasOwnedSurface = false;
+        if (CompositionVisual is SpriteVisual sprite && sprite.Brush is CompositionSurfaceBrush surfaceBrush)
+        {
+            var surface = surfaceBrush.Surface;
+            sprite.Brush = null;
+            if (surface is CompositionDrawingSurface ds)
+            {
+                ds.Dispose();
+            }
+            surfaceBrush.Dispose();
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void RenderBrushes()
+    {
+        // When using a D2D drawing surface, do not overwrite sprite.Brush with RenderBrush/null,
+        // otherwise EnsureDrawingSurface cannot reuse the existing CompositionDrawingSurface.
+        if (UsesD2DSurface)
+            return;
+
+        DisposeOwnedSurfaceBrush();
+        base.RenderBrushes();
+    }
+
+    /// <inheritdoc/>
     protected override bool SetPropertyValue(BaseObjectProperty property, object? value, BaseObjectSetOptions? options = null)
     {
         if (property == RenderBrushProperty)
@@ -112,11 +183,32 @@ public abstract class RenderVisual : Visual
                     throw new NotSupportedException();
 
                 BackgroundColor = colorBrush.Color.ToColor();
-                return base.SetPropertyValue(property, value, options);
+                if (!base.SetPropertyValue(property, value, options))
+                    return false;
+
+                _surfaceDirty = true;
+                return true;
             } // else continue
         }
 
-        return base.SetPropertyValue(property, value, options);
+        if (!base.SetPropertyValue(property, value, options))
+            return false;
+
+        _surfaceDirty = true;
+        return true;
+    }
+
+    internal override void InternalRender(bool forceSurfaceRedraw)
+    {
+        _forceSurfaceRedraw = forceSurfaceRedraw;
+        try
+        {
+            base.InternalRender(forceSurfaceRedraw);
+        }
+        finally
+        {
+            _forceSurfaceRedraw = false;
+        }
     }
 
     /// <inheritdoc/>
@@ -157,7 +249,21 @@ public abstract class RenderVisual : Visual
             return;
 
         var win = Window;
-        if (win == null || !ShouldRender)
+        if (win == null)
+            return;
+
+        var currentSize = SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size) ? visual.Size : _lastCompositionSize;
+        var hasValidSurface = _hasOwnedSurface && visual.Brush is CompositionSurfaceBrush csb && csb.Surface is CompositionDrawingSurface;
+        var geometryOrDeviceChanged = !hasValidSurface
+            || currentSize != _lastSurfaceSize
+            || _widthMaxed != _lastWidthMaxed
+            || _heightMaxed != _lastHeightMaxed
+            || win._renderingDeviceGeneration != _lastDeviceGeneration;
+
+        if (!_surfaceDirty && !_forceSurfaceRedraw && !rect.HasValue && !geometryOrDeviceChanged)
+            return;
+
+        if (!ShouldRender && !geometryOrDeviceChanged && !_forceSurfaceRedraw && !rect.HasValue)
             return;
 
         visual.DrawOnSurface(win.CompositionDevice, dc => RenderContext.WithRenderContext(dc, rc =>
@@ -177,6 +283,16 @@ public abstract class RenderVisual : Visual
                 dc.SetTransform(transform);
             }
         }, creationOptions, rect), creationOptions, rect);
+
+        if (visual.Brush is CompositionSurfaceBrush)
+        {
+            _hasOwnedSurface = true;
+            _surfaceDirty = false;
+            _lastSurfaceSize = currentSize;
+            _lastWidthMaxed = _widthMaxed;
+            _lastHeightMaxed = _heightMaxed;
+            _lastDeviceGeneration = win._renderingDeviceGeneration;
+        }
     }
 
     /// <summary>
@@ -236,7 +352,9 @@ public abstract class RenderVisual : Visual
                 maxed = true;
             }
 
-            visual.Size = size.ToVector2();
+            var vecSize = size.ToVector2();
+            visual.Size = vecSize;
+            _lastCompositionSize = vecSize;
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Offset))
@@ -249,6 +367,7 @@ public abstract class RenderVisual : Visual
                 _heightMaxed = offset.Y;
 
                 visual.Offset = new Vector3();
+                _lastCompositionOffset = default;
             }
             else
             {
@@ -256,6 +375,7 @@ public abstract class RenderVisual : Visual
                 _heightMaxed = null;
 
                 visual.Offset = offset;
+                _lastCompositionOffset = offset;
             }
         }
     }

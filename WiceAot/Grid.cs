@@ -333,10 +333,11 @@ public partial class Grid : Visual
         var spannedRows = new List<(GridDimension[] dimensions, float size)>();
 
         // measure children & build dic dim => children
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children)
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
-            if (child.Parent == null)
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
                 continue;
 
             var gs = GridSet.Get(this, child);
@@ -546,14 +547,19 @@ public partial class Grid : Visual
     private void InitializeDimensionsChildren()
     {
         _childrenByDimensions = [];
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var gs = GridSet.Get(this, child);
 
             // build dic dim => children
-            foreach (var col in gs.GetCols(this))
+            for (var c = gs.ColIndex; c <= gs.LastColIndex; c++)
             {
+                var col = Columns[c];
                 if (!_childrenByDimensions.TryGetValue(col, out var list))
                 {
                     list = [];
@@ -562,8 +568,9 @@ public partial class Grid : Visual
                 list.Add(child);
             }
 
-            foreach (var row in gs.GetRows(this))
+            for (var r = gs.RowIndex; r <= gs.LastRowIndex; r++)
             {
+                var row = Rows[r];
                 if (!_childrenByDimensions.TryGetValue(row, out var list))
                 {
                     list = [];
@@ -756,16 +763,29 @@ public partial class Grid : Visual
             }
         }
 
-        var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var gs = GridSet.Get(this, child);
 
             // row & col visible?
             if (gs.Col!.FinalStartPosition.HasValue && gs.Row!.FinalStartPosition.HasValue)
             {
-                var colsWidth = gs.GetCols(this).Sum(d => d.DesiredSize!.Value);
-                var rowsHeight = gs.GetRows(this).Sum(d => d.DesiredSize!.Value);
+                var colsWidth = 0f;
+                for (var c = gs.ColIndex; c <= gs.LastColIndex; c++)
+                {
+                    colsWidth += Columns[c].DesiredSize!.Value;
+                }
+
+                var rowsHeight = 0f;
+                for (var r = gs.RowIndex; r <= gs.LastRowIndex; r++)
+                {
+                    rowsHeight += Rows[r].DesiredSize!.Value;
+                }
 
                 var finalWidth = Math.Min(child.DesiredSize.width, colsWidth);
                 var finalHeight = Math.Min(child.DesiredSize.height, rowsHeight);

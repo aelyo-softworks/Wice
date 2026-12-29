@@ -99,10 +99,13 @@ public partial class Dock : Visual
         var height = 0f;
         var childrenWidth = 0f;
         var childrenHeight = 0f;
-        var children = VisibleChildren.ToArray();
-
-        foreach (var child in children.Where(c => c.Parent != null))
+        var children = Children;
+        for (var i = 0; i < children.Count; i++)
         {
+            var child = children[i];
+            if (!child.IsVisible || child.Parent == null)
+                continue;
+
             var childConstraint = new D2D_SIZE_F(Math.Max(0, constraint.width - childrenWidth), Math.Max(0, constraint.height - childrenHeight));
             child.Measure(childConstraint);
             var childSize = child.DesiredSize;
@@ -148,13 +151,27 @@ public partial class Dock : Visual
         Visual? lastTop = null;
         Visual? lastRight = null;
         Visual? lastBottom = null;
-        var children = VisibleChildren.ToArray();
+        var children = Children;
+        var visibleCount = 0;
+        for (var j = 0; j < children.Count; j++)
+        {
+            if (children[j].IsVisible)
+            {
+                visibleCount++;
+            }
+        }
+
         var allowOverlap = AllowOverlap;
         var lastChildFill = LastChildFill;
-        var noFillCount = children.Length - (lastChildFill ? 1 : 0);
-        for (var i = 0; i < children.Length; i++)
+        var noFillCount = visibleCount - (lastChildFill ? 1 : 0);
+        var visibleIdx = 0;
+        for (var i = 0; i < children.Count; i++)
         {
             var child = children[i];
+            if (!child.IsVisible)
+                continue;
+
+            var vi = visibleIdx++;
             if (child.Parent == null)
                 continue; // skip detached children
 
@@ -215,7 +232,7 @@ public partial class Dock : Visual
                 }
             }
 
-            if (i < noFillCount)
+            if (vi < noFillCount)
             {
                 var docked = new Docked();
                 _docked[child] = docked;

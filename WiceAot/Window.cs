@@ -2200,6 +2200,8 @@ public partial class Window : Canvas, ITitleBarParent
 #endif
     }
 
+    internal int _renderingDeviceGeneration;
+
     /// <summary>
     /// Handles GPU device-lost events by recreating Direct3D/Direct2D devices and rebinding the composition graphics device.
     /// </summary>
@@ -2209,6 +2211,7 @@ public partial class Window : Canvas, ITitleBarParent
     {
         try
         {
+            Interlocked.Increment(ref _renderingDeviceGeneration);
             if (_d2D1Device.IsValueCreated)
             {
                 _d2D1Device.Value.Dispose();
@@ -2569,7 +2572,7 @@ public partial class Window : Canvas, ITitleBarParent
         {
             // if we find the same or higher action in any parent, we do nothing
             // if we find an "inferior" action in any parent, we upgrade parent
-            foreach (var parent in visual.AllParents)
+            for (var parent = visual.Parent; parent != null; parent = parent.Parent)
             {
                 if (!invalidations.TryGetValue(parent, out var existingParentMode))
                     continue;
@@ -2606,34 +2609,39 @@ public partial class Window : Canvas, ITitleBarParent
             return o;
         });
 
-        switch (mode)
+        if (invalidations.Count > 1)
         {
-            case InvalidateMode.Measure:
-                foreach (var child in visual.AllChildren)
+            ClearChildInvalidations(visual, mode, invalidations);
+        }
+    }
+
+    private static void ClearChildInvalidations(Visual visual, InvalidateMode mode, ConcurrentDictionary<Visual, InvalidateMode> invalidations)
+    {
+        var children = visual.Children;
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (invalidations.Count <= 1)
+                return;
+
+            var child = children[i];
+            if (mode == InvalidateMode.Measure)
+            {
+                invalidations.TryRemove(child, out _);
+            }
+            else if (invalidations.TryGetValue(child, out var childMode))
+            {
+                if (mode == InvalidateMode.Arrange
+                    ? (childMode == InvalidateMode.Render || childMode == InvalidateMode.Arrange)
+                    : childMode == InvalidateMode.Render)
                 {
                     invalidations.TryRemove(child, out _);
                 }
-                break;
+            }
 
-            case InvalidateMode.Arrange:
-                foreach (var child in visual.AllChildren)
-                {
-                    if (invalidations.TryGetValue(child, out var childMode) && (childMode == InvalidateMode.Render || childMode == InvalidateMode.Arrange))
-                    {
-                        invalidations.TryRemove(child, out _);
-                    }
-                }
-                break;
-
-            case InvalidateMode.Render:
-                foreach (var child in visual.AllChildren)
-                {
-                    if (invalidations.TryGetValue(child, out var childMode) && childMode == InvalidateMode.Render)
-                    {
-                        invalidations.TryRemove(child, out _);
-                    }
-                }
-                break;
+            if (child.Children.Count > 0)
+            {
+                ClearChildInvalidations(child, mode, invalidations);
+            }
         }
     }
 
@@ -2769,7 +2777,7 @@ public partial class Window : Canvas, ITitleBarParent
         }
 
         _visualsTree = new ConcurrentQuadTree<Visual>(ArrangedRect);
-        RenderVisualAndChildren(this);
+        RenderVisualAndChildren(this, forceSurfaceRedraw: false);
         UpdateFocus(FocusedVisual, null);
     }
 
@@ -2927,7 +2935,7 @@ public partial class Window : Canvas, ITitleBarParent
             switch (mode)
             {
                 case InvalidateMode.Render:
-                    RenderVisualAndChildren(visual);
+                    RenderVisualAndChildren(visual, forceSurfaceRedraw: true);
                     break;
 
                 case InvalidateMode.Arrange:
@@ -2935,7 +2943,7 @@ public partial class Window : Canvas, ITitleBarParent
                     {
                         visual.Arrange(visual._lastArrangeRect.Value);
                     }
-                    RenderVisualAndChildren(visual);
+                    RenderVisualAndChildren(visual, forceSurfaceRedraw: false);
                     break;
 
                 case InvalidateMode.Measure:
@@ -2954,7 +2962,7 @@ public partial class Window : Canvas, ITitleBarParent
                     {
                         visual.Arrange(visual._lastArrangeRect.Value);
                     }
-                    RenderVisualAndChildren(visual);
+                    RenderVisualAndChildren(visual, forceSurfaceRedraw: false);
                     break;
             }
         }
@@ -3001,15 +3009,29 @@ public partial class Window : Canvas, ITitleBarParent
         }
     }
 
-    private static void RenderVisualAndChildren(Visual visual)
+    private static void RenderVisualAndChildren(Visual visual, bool forceSurfaceRedraw)
     {
-        visual.InternalRender();
-        if (visual.CompositionVisual?.IsVisible == false)
+        visual.InternalRender(forceSurfaceRedraw);
+        if (visual.CompositionVisual != null && !visual._lastCompositionVisible)
             return;
 
-        foreach (var child in visual.Children.ToArray()) // don't use visible children only, we want to update all children (including their visibility)
+        var children = visual.Children;
+        var count = children.Count;
+        for (var i = 0; i < count; i++)
         {
-            RenderVisualAndChildren(child);
+            if (i >= children.Count)
+                break;
+
+            var child = children[i];
+            RenderVisualAndChildren(child, forceSurfaceRedraw);
+            if (children.Count < count)
+            {
+                if (i < children.Count && !ReferenceEquals(children[i], child))
+                {
+                    i--;
+                }
+            }
+            count = children.Count;
         }
     }
 
@@ -4256,7 +4278,13 @@ public partial class Window : Canvas, ITitleBarParent
 
         if (!visual.DisablePointerEvents)
         {
-            _visualsTree?.Move(visual, renderBounds);
+            var tree = _visualsTree;
+            if (tree != null && (!ReferenceEquals(visual._lastHitTestTree, tree) || visual._lastHitTestBounds != renderBounds))
+            {
+                tree.Move(visual, renderBounds);
+                visual._lastHitTestTree = tree;
+                visual._lastHitTestBounds = renderBounds;
+            }
 
             // vtree is recomputed, remove the tooltip
             //RemoveToolTip(EventArgs.Empty);
@@ -4266,6 +4294,8 @@ public partial class Window : Canvas, ITitleBarParent
     internal void RemoveVisual(Visual visual)
     {
         _visualsTree?.Remove(visual);
+        visual._lastHitTestTree = null;
+        visual._lastHitTestBounds = D2D_RECT_F.Invalid;
         _mousedEnteredVisuals.Remove(visual);
         _ddEntered.Remove(visual);
 
