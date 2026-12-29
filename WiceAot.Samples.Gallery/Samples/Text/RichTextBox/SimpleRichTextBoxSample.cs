@@ -7,7 +7,9 @@ public partial class SimpleRichTextBoxSample : Sample
     public override void Layout(Visual parent)
     {
         var rtb = new Wice.RichTextBox();
-        rtb.FontSize = parent.Window!.DipsToPixels(10);
+
+        // RichTextBox.FontSize is in points, EM_SETZOOM handles DPI scaling.
+        rtb.FontSize = 10;
         parent.Children.Add(rtb);
         Dock.SetDockType(rtb, DockType.Top);
 

@@ -12,6 +12,7 @@ using Xunit;
 
 namespace WiceAot.UnitTests;
 
+[Collection("UI Sequential")]
 public class Phase3And4Tests
 {
     private sealed class TestItem(string name) : BaseObject
@@ -307,22 +308,17 @@ public class Phase3And4Tests
                     Assert.Equal(expectedColWidth, grid.Columns[3].DesiredSize!.Value, precision: 0);
                     Assert.Equal(expectedColWidth, grid.Columns[4].DesiredSize!.Value, precision: 0);
 
-                    // Simulate dragging the splitter 40px to the right across multiple mouse moves
-                    const uint WM_LBUTTONDOWN = 0x0201;
-                    const uint WM_LBUTTONUP = 0x0202;
-                    const uint WM_MOUSEMOVE = 0x0200;
-                    const nuint MK_LBUTTON = 0x0001;
-
+                    // simulate dragging the splitter 40px to the right across multiple mouse moves.
                     var sBounds = splitter.AbsoluteRenderBounds;
                     var sx = (int)(sBounds.left + sBounds.Width / 2);
                     var sy = (int)(sBounds.top + sBounds.Height / 2);
-                    WiceCommons.SendMessageW(win.Handle, WM_LBUTTONDOWN, new WPARAM { Value = MK_LBUTTON }, MakeLParam(sx, sy));
+                    WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONDOWN, new WPARAM { Value = (nuint)MODIFIERKEYS_FLAGS.MK_LBUTTON }, MakeLParam(sx, sy));
                     for (var step = 1; step <= 4; step++)
                     {
-                        WiceCommons.SendMessageW(win.Handle, WM_MOUSEMOVE, new WPARAM { Value = MK_LBUTTON }, MakeLParam(sx + step * 10, sy));
+                        WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_MOUSEMOVE, new WPARAM { Value = (nuint)MODIFIERKEYS_FLAGS.MK_LBUTTON }, MakeLParam(sx + step * 10, sy));
                         Pump(20);
                     }
-                    WiceCommons.SendMessageW(win.Handle, WM_LBUTTONUP, WPARAM.Null, MakeLParam(sx + 40, sy));
+                    WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONUP, WPARAM.Null, MakeLParam(sx + 40, sy));
                     Pump(50);
 
                     // Outer columns (0 and 4) must remain unchanged; inner columns (1 and 3) adjust by +/-40
@@ -411,11 +407,8 @@ public class Phase3And4Tests
                     var cx = (int)(iconBounds.left + iconBounds.Width / 2);
                     var cy = (int)(iconBounds.top + iconBounds.Height / 2);
 
-                    const uint WM_LBUTTONDOWN = 0x0201;
-                    const uint WM_LBUTTONUP = 0x0202;
-                    const nuint MK_LBUTTON = 0x0001;
-                    WiceCommons.SendMessageW(win.Handle, WM_LBUTTONDOWN, new WPARAM { Value = MK_LBUTTON }, MakeLParam(cx, cy));
-                    WiceCommons.SendMessageW(win.Handle, WM_LBUTTONUP, WPARAM.Null, MakeLParam(cx, cy));
+                    WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONDOWN, new WPARAM { Value = (nuint)MODIFIERKEYS_FLAGS.MK_LBUTTON }, MakeLParam(cx, cy));
+                    WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONUP, WPARAM.Null, MakeLParam(cx, cy));
                     Pump(50);
 
                     Assert.Equal(4, tabs.Pages.Count);

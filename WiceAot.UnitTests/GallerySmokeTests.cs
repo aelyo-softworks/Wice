@@ -182,12 +182,9 @@ public class GallerySmokeTests(ITestOutputHelper output)
         Assert.True(b.Width > 0 && b.Height > 0, $"Cannot click visual '{visual}' with empty bounds {b}");
         var cx = (int)(b.left + b.Width / 2);
         var cy = (int)(b.top + b.Height / 2);
-        const uint WM_LBUTTONDOWN = 0x0201;
-        const uint WM_LBUTTONUP = 0x0202;
-        const nuint MK_LBUTTON = 0x0001;
         var lParam = new LPARAM { Value = (nint)((cy << 16) | (cx & 0xFFFF)) };
-        WiceCommons.SendMessageW(win.Handle, WM_LBUTTONDOWN, new WPARAM { Value = MK_LBUTTON }, lParam);
-        WiceCommons.SendMessageW(win.Handle, WM_LBUTTONUP, WPARAM.Null, lParam);
+        WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONDOWN, new WPARAM { Value = (nuint)MODIFIERKEYS_FLAGS.MK_LBUTTON }, lParam);
+        WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_LBUTTONUP, WPARAM.Null, lParam);
     }
 
     private static void Pump(int ms)

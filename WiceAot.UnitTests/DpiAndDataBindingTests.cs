@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using DirectN;
+using DirectN.Extensions;
+using DirectN.Extensions.Com;
 using Wice;
 using Wice.Interop;
 using Xunit;
@@ -14,6 +16,172 @@ namespace WiceAot.UnitTests;
 [Collection("UI Sequential")]
 public class DpiAndDataBindingTests(ITestOutputHelper output)
 {
+    private sealed class InspectableRichTextBox(DirectN.Extensions.Utilities.TextServicesGenerator generator) : RichTextBox(generator)
+    {
+        public void InvokeRenderCore(RenderContext context) => RenderCore(context);
+    }
+
+    [Fact]
+    public void RichTextBox_DynamicDpi_ScalesLayoutAndRenderedInkAcrossWindowsAndOfficeGenerators()
+    {
+        var originalExitAll = Application.ExitAllOnLastWindowRemoved;
+        var originalShowFatal = Application.ShowFatalErrorsOnUnhandledException;
+        Application.ExitAllOnLastWindowRemoved = false;
+        Application.ShowFatalErrorsOnUnhandledException = false;
+        Application.ClearErrors();
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            var prevDpiCtx = Functions.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            try
+            {
+                using var app = new Application { ExitOnLastWindowRemoved = false };
+                var testedAny = false;
+
+                foreach (var gen in new[] { DirectN.Extensions.Utilities.TextServicesGenerator.Default, DirectN.Extensions.Utilities.TextServicesGenerator.Office })
+                {
+                    InspectableRichTextBox? rtb;
+                    try
+                    {
+                        rtb = new InspectableRichTextBox(gen);
+                    }
+                    catch
+                    {
+                        continue; // Office RichEdit not installed on this machine
+                    }
+
+                    testedAny = true;
+                    var win = new Window();
+                    try
+                    {
+                        win.ResizeClient(800, 500);
+                        _ = win.Native;
+                        _ = win.CompositionDevice;
+
+                        rtb.Options |= DirectN.Extensions.Utilities.TextHostOptions.WordWrap;
+                        rtb.RtfText = @"{\rtf1\ansi\deff0\fs24 Hello RichEdit DPI Scaling 123}";
+                        win.Children.Add(rtb);
+                        Pump(50);
+
+                        // Baseline 96 DPI (100%)
+                        SendDpiChanged(win, 96, 800, 500);
+                        Pump(50);
+                        Assert.Equal(1.0f, rtb.ZoomFactor, precision: 3);
+                        var size96 = rtb.DesiredSize;
+                        var ink96 = MeasureRichTextBoxInk(app, rtb, 600, 120);
+
+                        // 120 DPI (125%)
+                        SendDpiChanged(win, 120, 1000, 625);
+                        Pump(50);
+                        Assert.Equal(1.25f, rtb.ZoomFactor, precision: 3);
+                        var size120 = rtb.DesiredSize;
+                        var ink120 = MeasureRichTextBoxInk(app, rtb, 600, 120);
+
+                        // 192 DPI (200%)
+                        SendDpiChanged(win, 192, 1600, 1000);
+                        Pump(50);
+                        Assert.Equal(2.0f, rtb.ZoomFactor, precision: 3);
+                        var size192 = rtb.DesiredSize;
+                        var ink192 = MeasureRichTextBoxInk(app, rtb, 600, 120);
+
+                        // Back to 96 DPI (100%)
+                        SendDpiChanged(win, 96, 800, 500);
+                        Pump(50);
+                        Assert.Equal(1.0f, rtb.ZoomFactor, precision: 3);
+                        var sizeBack = rtb.DesiredSize;
+
+                        output.WriteLine($"[{gen} / {rtb.GeneratorVersion.TrimEnd('\0')}] 96: size={size96.width:F0}x{size96.height:F0} ink={ink96.Width}x{ink96.Height} | 120 (125%): size={size120.width:F0}x{size120.height:F0} ink={ink120.Width}x{ink120.Height} | 192 (200%): size={size192.width:F0}x{size192.height:F0} ink={ink192.Width}x{ink192.Height}");
+
+                        Assert.InRange(size120.width / size96.width, 1.18f, 1.32f);
+                        Assert.InRange(size120.height / size96.height, 1.15f, 1.35f);
+                        Assert.InRange(ink120.Width / (float)ink96.Width, 1.18f, 1.32f);
+                        Assert.InRange(ink120.Height / (float)ink96.Height, 1.15f, 1.38f);
+
+                        Assert.InRange(size192.width / size96.width, 1.85f, 2.15f);
+                        Assert.InRange(ink192.Width / (float)ink96.Width, 1.85f, 2.15f);
+                        Assert.InRange(ink192.Height / (float)ink96.Height, 1.80f, 2.20f);
+
+                        Assert.Equal(size96.width, sizeBack.width, precision: 1);
+                        Assert.Equal(size96.height, sizeBack.height, precision: 1);
+                    }
+                    finally
+                    {
+                        win.Destroy();
+                        Pump(30);
+                    }
+                }
+
+                Assert.True(testedAny, "At least the Default Windows RichEdit generator must be available.");
+                Assert.Empty(Application.GetErrors(clear: true));
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                if (prevDpiCtx.Value != 0)
+                {
+                    Functions.SetThreadDpiAwarenessContext(prevDpiCtx);
+                }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Application.ExitAllOnLastWindowRemoved = originalExitAll;
+        Application.ShowFatalErrorsOnUnhandledException = originalShowFatal;
+
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static (int Width, int Height) MeasureRichTextBoxInk(Application app, InspectableRichTextBox rtb, uint w, uint h)
+    {
+        using var wicBmp = WicImagingFactory.CreateBitmap(w, h, Constants.GUID_WICPixelFormat32bppPBGRA, WICBitmapCreateCacheOption.WICBitmapCacheOnLoad);
+        var props = new D2D1_RENDER_TARGET_PROPERTIES
+        {
+            pixelFormat = new D2D1_PIXEL_FORMAT
+            {
+                format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode = D2D1_ALPHA_MODE.D2D1_ALPHA_MODE_PREMULTIPLIED
+            }
+        };
+        using var rt = app.ResourceManager.D2DFactory.CreateWicBitmapRenderTarget(wicBmp, props);
+        using var dc = rt.As<ID2D1DeviceContext>()!;
+        dc.Object.BeginDraw();
+        try
+        {
+            dc.Clear(D3DCOLORVALUE.Transparent);
+            RenderContext.WithRenderContext(dc, ctx => rtb.InvokeRenderCore(ctx));
+        }
+        finally
+        {
+            dc.Object.EndDraw(0, 0).ThrowOnError();
+        }
+
+        int minX = (int)w, minY = (int)h, maxX = -1, maxY = -1;
+        using var bmpLock = wicBmp.Lock(WICBitmapLockFlags.WICBitmapLockRead);
+        bmpLock.Object.GetStride(out var stride).ThrowOnError();
+        bmpLock.Object.GetDataPointer(out _, out var dataPtr).ThrowOnError();
+        for (int y = 0; y < h; y++)
+        {
+            var rowOffset = y * (int)stride;
+            for (int x = 0; x < w; x++)
+            {
+                if (Marshal.ReadByte(dataPtr, rowOffset + x * 4 + 3) > 0)
+                {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        return maxX < 0 ? (0, 0) : (maxX - minX + 1, maxY - minY + 1);
+    }
     private sealed class BoundRow(string name, int id)
     {
         public string Name { get; } = name;
@@ -82,7 +250,7 @@ public class DpiAndDataBindingTests(ITestOutputHelper output)
 
         var thread = new Thread(() =>
         {
-            var prevDpiCtx = SetThreadDpiAwarenessContext((nint)(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            var prevDpiCtx = Functions.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             try
             {
                 using var app = new Application { ExitOnLastWindowRemoved = false };
@@ -167,7 +335,7 @@ public class DpiAndDataBindingTests(ITestOutputHelper output)
 
         var thread = new Thread(() =>
         {
-            var prevDpiCtx = SetThreadDpiAwarenessContext((nint)(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            var prevDpiCtx = Functions.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             try
             {
                 using var app = new Application { ExitOnLastWindowRemoved = false };
@@ -265,9 +433,9 @@ public class DpiAndDataBindingTests(ITestOutputHelper output)
             }
             finally
             {
-                if (prevDpiCtx != 0)
+                if (prevDpiCtx.Value != 0)
                 {
-                    SetThreadDpiAwarenessContext(prevDpiCtx);
+                    Functions.SetThreadDpiAwarenessContext(prevDpiCtx);
                 }
             }
         });
@@ -282,19 +450,15 @@ public class DpiAndDataBindingTests(ITestOutputHelper output)
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    [DllImport("user32.dll")]
-    private static extern nint SetThreadDpiAwarenessContext(nint dpiContext);
-
     private static void SendDpiChanged(Window win, ushort dpi, int width, int height)
     {
-        const uint WM_DPICHANGED = 0x02E0;
         var rc = new RECT(100, 100, 100 + width, 100 + height);
         var ptr = Marshal.AllocHGlobal(Marshal.SizeOf<RECT>());
         try
         {
             Marshal.StructureToPtr(rc, ptr, false);
             var wParam = new WPARAM { Value = (nuint)(((uint)dpi << 16) | dpi) };
-            WiceCommons.SendMessageW(win.Handle, WM_DPICHANGED, wParam, new LPARAM { Value = ptr });
+            WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_DPICHANGED, wParam, new LPARAM { Value = ptr });
         }
         finally
         {

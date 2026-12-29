@@ -40,6 +40,7 @@ public static partial class WiceCommons
     public const uint WM_RBUTTONDOWN = MessageDecoder.WM_RBUTTONDOWN;
     public const uint WM_LBUTTONUP = MessageDecoder.WM_LBUTTONUP;
     public const uint WM_LBUTTONDOWN = MessageDecoder.WM_LBUTTONDOWN;
+    public const uint EM_SETZOOM = MessageDecoder.WM_USER + 225;
 
     public static bool HasNonWarpAdapter => DiagnosticsInformation.HasNonWarpAdapter;
     public static string? MsgToString(uint msg) => MessageDecoder.MsgToString((int)msg);
@@ -394,6 +395,7 @@ public static partial class WiceCommons
     public const uint WM_RBUTTONDOWN = MessageDecoder.WM_RBUTTONDOWN;
     public const uint WM_LBUTTONUP = MessageDecoder.WM_LBUTTONUP;
     public const uint WM_LBUTTONDOWN = MessageDecoder.WM_LBUTTONDOWN;
+    public const uint EM_SETZOOM = Constants.EM_SETZOOM;
 
     public static bool HasNonWarpAdapter => SystemInformation.HasNonWarpAdapter;
     public static string? MsgToString(uint msg) => MessageDecoder.MsgToString(msg);

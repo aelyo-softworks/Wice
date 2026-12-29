@@ -143,7 +143,6 @@ public class PerformanceBenchmarkTests(ITestOutputHelper output)
                     sw.Stop();
                     var queryBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
 
-                    const uint WM_MOUSEMOVE = 0x0200;
                     var allocMoveBefore = GC.GetAllocatedBytesForCurrentThread();
                     var swMove = Stopwatch.StartNew();
                     const int moves = 200;
@@ -152,7 +151,7 @@ public class PerformanceBenchmarkTests(ITestOutputHelper output)
                         var x = (i * 41) % 950 + 10;
                         var y = (i * 23) % 650 + 10;
                         var lParam = new LPARAM { Value = (nint)((y << 16) | (x & 0xFFFF)) };
-                        WiceCommons.SendMessageW(win.Handle, WM_MOUSEMOVE, WPARAM.Null, lParam);
+                        WiceCommons.SendMessageW(win.Handle, DirectN.Extensions.Utilities.MessageDecoder.WM_MOUSEMOVE, WPARAM.Null, lParam);
                     }
                     PumpUntilIdle();
                     swMove.Stop();

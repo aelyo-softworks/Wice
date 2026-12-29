@@ -9,6 +9,8 @@ public partial class RichTextBox : RenderVisual, IDisposable
     private D2D_SIZE_F _maxConstraintSize = new(ushort.MaxValue, ushort.MaxValue);
     private TXTNATURALSIZE _naturalSize = TXTNATURALSIZE.TXTNS_FITTOCONTENT2;
     private float _zoomFactor = 1;
+    private int _appliedZoomNum;
+    private int _appliedZoomDen;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RichTextBox"/> class.
@@ -102,13 +104,37 @@ public partial class RichTextBox : RenderVisual, IDisposable
             if (lpExtent == 0)
                 return Constants.E_INVALIDARG;
 
-            var dpi = DpiUtilities.GetDpiForWindow(WindowHandle).width;
+            // ClientRect, TxGetNaturalSize2(HDC.Null) and TxDrawD2D operate at 96 DPI,
+            // while EM_SETZOOM handles DPI scaling of the logical content.
             var value = ClientRect.Size;
-            value.cx = value.cx.PixelToHiMetric(dpi);
-            value.cy = value.cy.PixelToHiMetric(dpi);
+            value.cx = value.cx.PixelToHiMetric(WiceCommons.USER_DEFAULT_SCREEN_DPI);
+            value.cy = value.cy.PixelToHiMetric(WiceCommons.USER_DEFAULT_SCREEN_DPI);
             *(SIZE*)lpExtent = value;
-            //Trace("lpExtent: " + value);
             return Constants.S_OK;
+        }
+
+        /// <inheritdoc/>
+        public override void Draw(ID2D1RenderTarget target, RECT rc, RECT? updateRect = null, TXTVIEW view = TXTVIEW.TXTVIEW_ACTIVE)
+        {
+            ExceptionExtensions.ThrowIfNull(target, nameof(target));
+
+            // pass physical-pixel bounds directly to the 96-DPI D2D device context,
+            // avoiding primary-monitor PixelToDip scaling in TextHost.Draw.
+            var lprcBounds = new RECTL
+            {
+                left = rc.left,
+                right = rc.right,
+                top = rc.top,
+                bottom = rc.bottom
+            };
+            if (!updateRect.HasValue)
+            {
+                Services.Object.TxDrawD2D(target, ref lprcBounds, ref Unsafe.NullRef<RECT>(), (int)view).ThrowOnError();
+                return;
+            }
+
+            var lprcUpdate = updateRect.Value;
+            Services.Object.TxDrawD2D(target, ref lprcBounds, ref lprcUpdate, (int)view).ThrowOnError();
         }
 
         /// <inheritdoc/>
@@ -342,7 +368,7 @@ public partial class RichTextBox : RenderVisual, IDisposable
     }
 
     /// <summary>
-    /// Gets or sets a uniform zoom factor applied during measure/arrange/render, useful for HiDPI scaling scenarios.
+    /// Gets or sets a uniform zoom factor applied via RichEdit's native <c>EM_SETZOOM</c> (used for HiDPI scaling).
     /// </summary>
     [Category(CategoryLayout)]
     public virtual float ZoomFactor
@@ -350,13 +376,46 @@ public partial class RichTextBox : RenderVisual, IDisposable
         get => _zoomFactor;
         set
         {
+            if (!value.IsValid() || value <= 0)
+                throw new ArgumentOutOfRangeException(nameof(value));
+
             if (_zoomFactor == value)
                 return;
 
             OnPropertyChanging();
             _zoomFactor = value;
+            ApplyZoom(force: true);
             Invalidate(VisualPropertyInvalidateModes.Measure);
         }
+    }
+
+    private void ApplyZoom(bool force = false)
+    {
+        if (_host == null)
+            return;
+
+        // RichEdit EM_SETZOOM accepts numerator and denominator in [1..65535] with ratio in [1/64..64], or (0, 0) for 100%.
+        int num;
+        int den;
+        var zf = _zoomFactor;
+        if (Math.Abs(zf - 1f) < 0.0005f)
+        {
+            num = 0;
+            den = 0;
+        }
+        else
+        {
+            var clamped = Math.Max(1f / 64f, Math.Min(64f, zf));
+            den = 960;
+            num = Math.Max(1, Math.Min(65535, (int)Math.Round(clamped * den)));
+        }
+
+        if (!force && num == _appliedZoomNum && den == _appliedZoomDen)
+            return;
+
+        SendMessage(WiceCommons.EM_SETZOOM, new WPARAM { Value = (nuint)num }, new LPARAM { Value = den });
+        _appliedZoomNum = num;
+        _appliedZoomDen = den;
     }
 
     /// <summary>
@@ -544,14 +603,15 @@ public partial class RichTextBox : RenderVisual, IDisposable
     }
 
     /// <summary>
-    /// Responds to DPI changes by scaling font size and updating <see cref="ZoomFactor"/>.
+    /// Responds to DPI changes by updating <see cref="ZoomFactor"/> via RichEdit's native <c>EM_SETZOOM</c>
+    /// (which scales plain text, RTF, TOM documents, inline images, and word wrapping uniformly).
     /// </summary>
     /// <param name="sender">Event source.</param>
     /// <param name="e">DPI change data.</param>
     protected virtual void OnThemeDpiEvent(object? sender, ThemeDpiEventArgs e)
     {
-        FontSize = UIExtensions.DpiScale(FontSize, e.OldDpi, e.NewDpi);
-        ZoomFactor = Window!.Dpi / (float)WiceCommons.USER_DEFAULT_SCREEN_DPI;
+        var dpi = e.NewDpi > 0 ? e.NewDpi : (Window?.Theme.CurrentDpi ?? WiceCommons.USER_DEFAULT_SCREEN_DPI);
+        ZoomFactor = dpi / (float)WiceCommons.USER_DEFAULT_SCREEN_DPI;
     }
 
     /// <inheritdoc/>
@@ -560,6 +620,9 @@ public partial class RichTextBox : RenderVisual, IDisposable
         var host = _host;
         if (host == null)
             return base.MeasureCore(constraint);
+
+        // re-assert EM_SETZOOM in case Document.Open or external TOM calls reset RichEdit's zoom state.
+        ApplyZoom(force: true);
 
         var padding = Padding;
         var leftPadding = padding.left.IsSet() && padding.left > 0;
@@ -598,22 +661,7 @@ public partial class RichTextBox : RenderVisual, IDisposable
             constraint.height = max.height;
         }
 
-        // divide by zoom factor when asking rtb to measure
-        var zf = ZoomFactor;
-        if (zf != 0)
-        {
-            constraint.width /= zf;
-            constraint.height /= zf;
-        }
-
         var size = host.GetNaturalSize(NaturalSize, constraint).ToD2D_SIZE_F();
-
-        // multiply by zoom factor what rtb has given us
-        if (zf != 0)
-        {
-            size.width *= zf;
-            size.height *= zf;
-        }
 
         if (leftPadding)
         {
@@ -693,33 +741,11 @@ public partial class RichTextBox : RenderVisual, IDisposable
         if (host == null)
             return;
 
+        ApplyZoom();
+
         var rc = GetRect(ArrangedRect);
-        var rr = RelativeRenderRect;
-        var urc = rc;
-        urc.top = -(int)rr.top;
-
-        var vp = GetViewerParent();
-        if (vp != null)
-        {
-            var ar = ((Visual)vp).AbsoluteRenderRect;
-            if (ar.IsValid)
-            {
-                if (urc.Width > ar.Width)
-                {
-                    urc.Width = (int)ar.Width;
-                }
-
-                if (urc.Height > ar.Height)
-                {
-                    urc.Height = (int)ar.Height;
-                }
-            }
-        }
-
-        host.Draw(context.DeviceContext.Object, rc, urc);
+        host.Draw(context.DeviceContext.Object, rc, rc);
     }
-
-    private IViewerParent? GetViewerParent() => Parent is Viewer viewer ? viewer.Parent as ScrollViewer : null;
 
     /// <inheritdoc/>
     protected override bool SetPropertyValue(BaseObjectProperty property, object? value, BaseObjectSetOptions? options = null)

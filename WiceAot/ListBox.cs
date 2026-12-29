@@ -47,7 +47,7 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     /// </summary>
     public static VisualProperty VirtualizingItemHeightProperty { get; } = VisualProperty.Add(typeof(ListBox), nameof(VirtualizingItemHeight), VisualPropertyInvalidateModes.Measure, float.NaN);
 
-    private const int VirtualizationOverscan = 4;
+    private const int _virtualizationOverscan = 4;
     private readonly List<object?> _virtualItems = [];
     private readonly HashSet<int> _virtualSelectedIndices = [];
     private readonly Dictionary<int, ItemVisual> _realizedItems = [];
@@ -382,8 +382,8 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             }
         }
 
-        var first = Math.Max(0, (int)(viewTop / itemHeight) - VirtualizationOverscan);
-        var last = Math.Min(count - 1, (int)Math.Ceiling((viewTop + viewHeight) / itemHeight) + VirtualizationOverscan);
+        var first = Math.Max(0, (int)(viewTop / itemHeight) - _virtualizationOverscan);
+        var last = Math.Min(count - 1, (int)Math.Ceiling((viewTop + viewHeight) / itemHeight) + _virtualizationOverscan);
 
         // Recycle containers that scrolled out of the active viewport window
         List<int>? toRecycle = null;

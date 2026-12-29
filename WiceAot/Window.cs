@@ -4484,7 +4484,7 @@ public partial class Window : Canvas, ITitleBarParent
         Native.PostMessage(WM_SETCARETPOS, WPARAM.Null, LPARAM.Null);
     }
 
-    private void SetCaretPosition(LPARAM lParam)
+    private void SetCaretPosition()
     {
         D2D_RECT_F? pending;
         lock (_lock)
@@ -5354,7 +5354,7 @@ public partial class Window : Canvas, ITitleBarParent
                 if (win == null)
                     break;
 
-                win.SetCaretPosition(lParam);
+                win.SetCaretPosition();
                 break;
 
             case MessageDecoder.WM_SETTEXT:
