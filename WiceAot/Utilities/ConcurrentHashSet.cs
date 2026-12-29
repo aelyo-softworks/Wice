@@ -13,7 +13,7 @@ public class ConcurrentHashSet<T> : IReadOnlyCollection<T>, ICollection<T>
     private volatile Tables _tables;
     private readonly IEqualityComparer<T> _comparer;
     private readonly bool _growLockArray;
-    private int _budget;
+    private volatile int _budget;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConcurrentHashSet{T}"/> class with a default concurrency level
@@ -189,7 +189,8 @@ public class ConcurrentHashSet<T> : IReadOnlyCollection<T>, ICollection<T>
         try
         {
             AcquireAllLocks(ref locksAcquired);
-            var newTables = new Tables(new Node[_defaultCapacity], _tables.Locks, new int[_tables.CountPerLock.Length]);
+            var bucketCount = Math.Max(_defaultCapacity, _tables.Locks.Length);
+            var newTables = new Tables(new Node[bucketCount], _tables.Locks, new int[_tables.CountPerLock.Length]);
             _tables = newTables;
             _budget = Math.Max(1, newTables.Buckets.Length / newTables.Locks.Length);
         }
@@ -466,7 +467,8 @@ public class ConcurrentHashSet<T> : IReadOnlyCollection<T>, ICollection<T>
             var newLocks = tables.Locks;
             if (_growLockArray && tables.Locks.Length < _maxLockNumber)
             {
-                newLocks = new object[tables.Locks.Length * 2];
+                var newLockCount = Math.Min(tables.Locks.Length * 2, _maxLockNumber);
+                newLocks = new object[newLockCount];
                 Array.Copy(tables.Locks, 0, newLocks, 0, tables.Locks.Length);
                 for (var i = tables.Locks.Length; i < newLocks.Length; i++)
                 {
@@ -493,7 +495,10 @@ public class ConcurrentHashSet<T> : IReadOnlyCollection<T>, ICollection<T>
                 }
             }
 
-            _budget = Math.Max(1, newBuckets.Length / newLocks.Length);
+            if (!maximizeTableSize)
+            {
+                _budget = Math.Max(1, newBuckets.Length / newLocks.Length);
+            }
             _tables = new Tables(newBuckets, newLocks, newCountPerLock);
         }
         finally

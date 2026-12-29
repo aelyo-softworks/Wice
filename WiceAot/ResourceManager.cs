@@ -3,10 +3,11 @@
 /// <summary>
 /// Manages creation, caching, and lifetime of native rendering and text resources for a Wice <see cref="Application"/>.
 /// </summary>
-public partial class ResourceManager
+public partial class ResourceManager : IDisposable
 {
-    private readonly ConcurrentDictionary<string, Resource> _resources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Resource> _resources = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Window, WindowResources> _windowsResources = new();
+    private bool _disposedValue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ResourceManager"/> class bound to an <see cref="Application"/>.
@@ -92,10 +93,18 @@ public partial class ResourceManager
         return name + "\0" + (int)domain;
     }
 
+    private ConcurrentDictionary<string, Resource>? GetResourcesDictionary(Window? window)
+    {
+        if (window == null)
+            return _resources;
+
+        return _windowsResources.TryGetValue(window, out var wr) ? wr._resources : null;
+    }
+
     private T? Get<T>(Window? window, Domain domain, string name, T? defaultValue = default, bool propertiesUseConversions = false)
     {
-        var resources = window != null ? _windowsResources[window]._resources : _resources;
-        if (!resources.TryGetValue(GetKey(domain, name), out var resource))
+        var resources = GetResourcesDictionary(window);
+        if (resources == null || !resources.TryGetValue(GetKey(domain, name), out var resource))
             return defaultValue;
 
         resource.LastAccess = DateTime.Now;
@@ -110,7 +119,10 @@ public partial class ResourceManager
         if (factory == null)
             return Get(window, domain, name, default(T));
 
-        var resources = window != null ? _windowsResources[window]._resources : _resources;
+        var resources = GetResourcesDictionary(window);
+        if (resources == null)
+            return factory();
+
         var key = GetKey(domain, name);
         if (!resources.TryGetValue(key, out var resource))
         {
@@ -171,31 +183,21 @@ public partial class ResourceManager
     public virtual IComObject<ID2D1StrokeStyle>? GetStrokeStyle(D2D1_STROKE_STYLE_PROPERTIES value, float[]? dashes = null)
     {
         var key = (int)value.dashCap + "\0" +
-            (int)value.dashOffset + "\0" +
+            value.dashOffset.ToString("R", CultureInfo.InvariantCulture) + "\0" +
             (int)value.dashStyle + "\0" +
             (int)value.endCap + "\0" +
             (int)value.lineJoin + "\0" +
-            (int)value.miterLimit + "\0" +
+            value.miterLimit.ToString("R", CultureInfo.InvariantCulture) + "\0" +
             (int)value.startCap;
 
         if (dashes != null && dashes.Length > 0)
         {
-            key = key + "\0" + string.Join("\0", dashes.Select(d => d.ToString(CultureInfo.InvariantCulture)));
+            key = key + "\0" + string.Join("\0", dashes.Select(d => d.ToString("R", CultureInfo.InvariantCulture)));
         }
 
         return Get(null, Domain.StrokeStyle, key, () =>
         {
-            var strokeProps = new D2D1_STROKE_STYLE_PROPERTIES
-            {
-                startCap = D2D1_CAP_STYLE.D2D1_CAP_STYLE_FLAT,
-                endCap = D2D1_CAP_STYLE.D2D1_CAP_STYLE_FLAT,
-                dashCap = D2D1_CAP_STYLE.D2D1_CAP_STYLE_TRIANGLE,
-                lineJoin = D2D1_LINE_JOIN.D2D1_LINE_JOIN_MITER,
-                miterLimit = 10,
-                dashStyle = D2D1_DASH_STYLE.D2D1_DASH_STYLE_DOT,
-                dashOffset = 0
-            };
-
+            var strokeProps = value;
 #if NETFRAMEWORK
             D2DFactory.Object.CreateStrokeStyle(ref strokeProps, dashes, (dashes?.Length).GetValueOrDefault(), out var stroke).ThrowOnError();
 #else
@@ -231,12 +233,15 @@ public partial class ResourceManager
     {
         ExceptionExtensions.ThrowIfNull(assembly, nameof(assembly));
         ExceptionExtensions.ThrowIfNull(name, nameof(name));
-        var stream = assembly.GetManifestResourceStream(name);
-        if (stream == null)
-            throw new WiceException("0016: cannot find stream '" + name + "' from assembly '" + assembly.FullName + "'.");
-
         var key = assembly.FullName + "\0" + name;
-        return GetWicBitmapSource(stream, key, options);
+        return Get(null, Domain.WICBitmapSource, key, () =>
+        {
+            var stream = assembly.GetManifestResourceStream(name);
+            if (stream == null)
+                throw new WiceException("0016: cannot find stream '" + name + "' from assembly '" + assembly.FullName + "'.");
+
+            return WicUtilities.LoadBitmapSource(stream, options);
+        });
     }
 
     /// <summary>
@@ -403,6 +408,10 @@ public partial class ResourceManager
                 granularity = text.TrimmingGranularity
             };
             format.Object.SetTrimming(to, io?.Object);
+            if (format is KeyComObject<IDWriteTextFormat> kco)
+            {
+                kco.Key = TextFormat.GetCacheKey(text, family, size);
+            }
             return format;
         }
         finally
@@ -457,11 +466,19 @@ public partial class ResourceManager
     {
         var family = fontFamilyName.Nullify() ?? theme.DefaultFontFamilyName;
         var size = GetFontSize(theme, fontSize);
-        var key = family + "\0" + size + "\0" + TextFormat.GetCacheKey(fonts);
+        var key = family + "\0" + size.ToString("R", CultureInfo.InvariantCulture) + "\0" + TextFormat.GetCacheKey(fonts) + "\0" + ((int)fontWeight) + "\0" + ((int)fontStyle) + "\0" + ((int)fontStretch);
 #if NETFRAMEWORK
         DWriteFactory.Object.CreateTextFormat(family, fonts, fontWeight, fontStyle, fontStretch, size, string.Empty, out var format).ThrowOnError();
 #else
-        DWriteFactory.Object.CreateTextFormat(PWSTR.From(family), fonts, fontWeight, fontStyle, fontStretch, size, PWSTR.From(string.Empty), out var format).ThrowOnError();
+        IDWriteTextFormat format;
+        unsafe
+        {
+            fixed (char* pFamily = family)
+            fixed (char* pLocale = string.Empty)
+            {
+                DWriteFactory.Object.CreateTextFormat(new PWSTR(pFamily), fonts, fontWeight, fontStyle, fontStretch, size, new PWSTR(pLocale), out format).ThrowOnError();
+            }
+        }
 #endif
         return new KeyComObject<IDWriteTextFormat>(format, key);
     }
@@ -537,7 +554,14 @@ public partial class ResourceManager
 #if NETFRAMEWORK
         DWriteFactory.Object.CreateTextLayout(text, (uint)textLength, format, maxWidth, maxHeight, out var layout).ThrowOnError();
 #else
-        DWriteFactory.Object.CreateTextLayout(PWSTR.From(text), (uint)textLength, format, maxWidth, maxHeight, out var layout).ThrowOnError();
+        IDWriteTextLayout layout;
+        unsafe
+        {
+            fixed (char* pText = text)
+            {
+                DWriteFactory.Object.CreateTextLayout(new PWSTR(pText), (uint)textLength, format, maxWidth, maxHeight, out layout).ThrowOnError();
+            }
+        }
 #endif
         return new ComObject<T>((T)layout);
     }
@@ -789,7 +813,14 @@ public partial class ResourceManager
         if (win == null)
             return;
 
-        _windowsResources[win]._renderDisposables.Add(new RenderDisposable(disposable));
+        if (_windowsResources.TryGetValue(win, out var wr))
+        {
+            wr._renderDisposables.Add(new RenderDisposable(disposable));
+        }
+        else
+        {
+            disposable.Dispose();
+        }
     }
 
     /// <summary>
@@ -804,7 +835,10 @@ public partial class ResourceManager
         if (win == null)
             return;
 
-        var dd = _windowsResources[win]._renderDisposables;
+        if (!_windowsResources.TryGetValue(win, out var wr))
+            return;
+
+        var dd = wr._renderDisposables;
         do
         {
             if (!dd.TryTake(out var obj))
@@ -821,10 +855,60 @@ public partial class ResourceManager
             return;
 
         var res = new WindowResources(window);
-        res = _windowsResources.AddOrUpdate(window, res, (o, k) => k);
+        _windowsResources.GetOrAdd(window, res);
     }
 
-    internal void RemoveWindow(Window window) => DisposeRenderDisposables(window);
+    internal void RemoveWindow(Window window)
+    {
+        DisposeRenderDisposables(window);
+        if (_windowsResources.TryRemove(window, out var wr))
+        {
+            wr.DisposeResources();
+        }
+    }
+
+    /// <summary>
+    /// Releases all cached native rendering and text resources owned by this manager.
+    /// </summary>
+    public void Dispose() { Dispose(disposing: true); GC.SuppressFinalize(this); }
+
+    /// <summary>
+    /// Releases cached resources and factories.
+    /// </summary>
+    /// <param name="disposing"><see langword="true"/> to dispose managed resources; otherwise, <see langword="false"/>.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!_disposedValue)
+        {
+            if (disposing)
+            {
+                foreach (var kv in _windowsResources.ToArray())
+                {
+                    if (_windowsResources.TryRemove(kv.Key, out var wr))
+                    {
+                        while (wr._renderDisposables.TryTake(out var rd))
+                        {
+                            rd.BaseDispose();
+                        }
+                        wr.DisposeResources();
+                    }
+                }
+
+                foreach (var kv in _resources.ToArray())
+                {
+                    if (_resources.TryRemove(kv.Key, out var res))
+                    {
+                        res.Dispose();
+                    }
+                }
+
+                DWriteFactory.Dispose();
+                D2DFactory.Dispose();
+            }
+
+            _disposedValue = true;
+        }
+    }
 
     private interface IKeyable
     {
@@ -833,7 +917,7 @@ public partial class ResourceManager
 
     private sealed partial class KeyComObject<T>(T comObject, string key) : ComObject<T>(comObject!), IKeyable
     {
-        public string Key { get; } = key;
+        public string Key { get; set; } = key;
     }
 
     private interface IBaseDisposable
@@ -843,7 +927,17 @@ public partial class ResourceManager
 
     private sealed partial class RenderComObject<T>(ResourceManager mgr, Window window, T comObject) : ComObject<T>(comObject!), IBaseDisposable
     {
-        protected override void Dispose(bool disposing) => mgr._windowsResources[window]._renderDisposables.Add(this);
+        protected override void Dispose(bool disposing)
+        {
+            if (mgr._windowsResources.TryGetValue(window, out var wr))
+            {
+                wr._renderDisposables.Add(this);
+            }
+            else
+            {
+                base.Dispose(disposing);
+            }
+        }
         public void BaseDispose() => base.Dispose(true);
     }
 
@@ -857,16 +951,17 @@ public partial class ResourceManager
     {
         public Window Window = window;
         public readonly ConcurrentBag<IBaseDisposable> _renderDisposables = [];
-        public readonly ConcurrentDictionary<string, Resource> _resources = new(StringComparer.OrdinalIgnoreCase);
+        public readonly ConcurrentDictionary<string, Resource> _resources = new(StringComparer.Ordinal);
 
         public void DisposeResources()
         {
             foreach (var kv in _resources.ToArray())
             {
-                kv.Value.Dispose();
+                if (_resources.TryRemove(kv.Key, out var res))
+                {
+                    res.Dispose();
+                }
             }
-            // note: possible race condition here
-            _resources.Clear();
         }
     }
 

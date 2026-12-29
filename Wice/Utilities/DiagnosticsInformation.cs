@@ -115,17 +115,40 @@ public class DiagnosticsInformation(Assembly assembly = null, Window window = nu
         }
     }
 
-    private static IEnumerable<IComObject<IDXGIAdapter1>> GetAdapters()
+    private static IEnumerable<string> GetAdapterDescriptions()
     {
-        using (var fac = DXGIFunctions.CreateDXGIFactory1())
+        using var fac = DXGIFunctions.CreateDXGIFactory1();
+        var adapters = fac.EnumAdapters1().ToArray();
+        try
         {
-            var adapter = fac.EnumAdapters1().FirstOrDefault(a => !((DXGI_ADAPTER_FLAG)a.GetDesc1().Flags).HasFlag(DXGI_ADAPTER_FLAG.DXGI_ADAPTER_FLAG_SOFTWARE) && a.EnumOutputs<IDXGIOutput1>().Count() > 0);
-            if (adapter == null)
+            IDXGIAdapter1? selected = null;
+            foreach (var a in adapters)
             {
-                adapter = fac.EnumAdapters1().FirstOrDefault();
+                if (((DXGI_ADAPTER_FLAG)a.GetDesc1().Flags).HasFlag(DXGI_ADAPTER_FLAG.DXGI_ADAPTER_FLAG_SOFTWARE))
+                    continue;
+
+                var outputs = a.EnumOutputs<IDXGIOutput1>().ToArray();
+                try
+                {
+                    if (outputs.Length > 0)
+                    {
+                        selected = a;
+                        break;
+                    }
+                }
+                finally
+                {
+                    outputs.Dispose();
+                }
             }
 
-            yield return adapter;
+            selected ??= adapters.FirstOrDefault();
+            if (selected != null)
+                yield return selected.GetDesc().Description;
+        }
+        finally
+        {
+            adapters.Dispose();
         }
     }
 
@@ -146,7 +169,10 @@ public class DiagnosticsInformation(Assembly assembly = null, Window window = nu
             }
 
             if (display.DeviceName == null)
+            {
                 yield return tar.monitorFriendlyDeviceName + " " + src.viewGdiDeviceName + dpi;
+                continue;
+            }
 
             yield return tar.monitorFriendlyDeviceName + " " + display.CurrentSettings + dpi;
         }
@@ -154,7 +180,7 @@ public class DiagnosticsInformation(Assembly assembly = null, Window window = nu
 
     [Category("Graphics")]
     [DisplayName("Graphic Adapter(s)")]
-    public string Adapters => string.Join(Environment.NewLine, GetAdapters().Select(a => a.GetDesc().Description));
+    public string Adapters => string.Join(Environment.NewLine, GetAdapterDescriptions());
 
     [Category("Graphics")]
     [DisplayName("Display(s)")]
@@ -312,15 +338,20 @@ public class DiagnosticsInformation(Assembly assembly = null, Window window = nu
 
         try
         {
-            foreach (System.Management.ManagementObject mo in new System.Management.ManagementObjectSearcher(new System.Management.WqlObjectQuery("select * from " + className)).Get())
+            using var searcher = new System.Management.ManagementObjectSearcher(new System.Management.WqlObjectQuery("select * from " + className));
+            using var results = searcher.Get();
+            foreach (System.Management.ManagementObject mo in results)
             {
-                foreach (System.Management.PropertyData data in mo.Properties)
+                using (mo)
                 {
-                    if (data == null || data.Name == null)
-                        continue;
+                    foreach (System.Management.PropertyData data in mo.Properties)
+                    {
+                        if (data == null || data.Name == null)
+                            continue;
 
-                    if (data.Name.EqualsIgnoreCase(propertyName))
-                        return Conversions.ChangeType(data.Value, defaultValue);
+                        if (data.Name.EqualsIgnoreCase(propertyName))
+                            return Conversions.ChangeType(data.Value, defaultValue);
+                    }
                 }
             }
         }
@@ -340,7 +371,7 @@ public class DiagnosticsInformation(Assembly assembly = null, Window window = nu
         if (s.Length > bytes.Length)
             return false;
 
-        for (var i = 0; i < bytes.Length; i++)
+        for (var i = 0; i <= bytes.Length - s.Length; i++)
         {
             var equals = true;
             for (var j = 0; j < s.Length; j++)

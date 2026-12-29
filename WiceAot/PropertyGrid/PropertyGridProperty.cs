@@ -176,10 +176,24 @@ public partial class PropertyGridProperty<[DynamicallyAccessedMembers(Dynamicall
 
         if (!string.IsNullOrWhiteSpace(tc))
         {
-            var type = Type.GetType(tc);
-            if (type != null)
+            try
             {
-                TypeConverter = Activator.CreateInstance(type) as TypeConverter;
+                var type = Type.GetType(tc);
+                if (type != null && !type.IsAbstract)
+                {
+                    if (type.GetConstructor(Type.EmptyTypes) != null)
+                    {
+                        TypeConverter = Activator.CreateInstance(type) as TypeConverter;
+                    }
+                    else if (type.GetConstructor([typeof(Type)]) != null)
+                    {
+                        TypeConverter = Activator.CreateInstance(type, info.PropertyType) as TypeConverter;
+                    }
+                }
+            }
+            catch
+            {
+                // Converter type or constructor may be unavailable (e.g., under NativeAOT trimming).
             }
         }
 
@@ -331,7 +345,7 @@ public partial class PropertyGridProperty<[DynamicallyAccessedMembers(Dynamicall
 
         var v = Value;
 
-        if (Type.IsNullable() && v == null || v is string s && string.IsNullOrWhiteSpace(s))
+        if (Type.IsNullable() && (v == null || (v is string s && string.IsNullOrWhiteSpace(s))))
         {
             value = null;
             return true;
@@ -443,7 +457,7 @@ public partial class PropertyGridProperty<[DynamicallyAccessedMembers(Dynamicall
                             return true;
                         }
 
-                        if (typeof(IList).IsAssignableFrom(Type))
+                        if (typeof(IList).IsAssignableFrom(Type) && !Type.IsInterface && !Type.IsAbstract)
                         {
                             if (Activator.CreateInstance(Type) is IList list)
                             {

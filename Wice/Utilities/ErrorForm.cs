@@ -19,7 +19,11 @@ internal class ErrorForm : Form
 
         try
         {
-            Icon = Icon.ExtractAssociatedIcon(Assembly.GetEntryAssembly().Location);
+            var location = Assembly.GetEntryAssembly()?.Location;
+            if (!string.IsNullOrEmpty(location))
+            {
+                Icon = Icon.ExtractAssociatedIcon(location);
+            }
         }
         catch
         {
@@ -70,7 +74,7 @@ internal class ErrorForm : Form
                 var sb = new StringBuilder();
                 foreach (var error in errors)
                 {
-                    if (i > 0)
+                    if (i > 1)
                     {
                         sb.AppendLine();
                         sb.AppendLine();

@@ -3,9 +3,9 @@
 public partial class AboutPage : Page
 {
 #if NETFRAMEWORK
-    private PropertyGrid.PropertyGrid? _pg = new();
+    private PropertyGrid.PropertyGrid? _pg;
 #else
-    private PropertyGrid.PropertyGrid<SystemInformation>? _pg = new();
+    private PropertyGrid.PropertyGrid<SystemInformation>? _pg;
 #endif
     private readonly TextBox _mouseInPointerText = new();
     private readonly RoundedButton _systemInfoButton = new();
@@ -92,6 +92,12 @@ public partial class AboutPage : Page
             _sysInfoDialog.Closed += (s2, e2) =>
             {
                 _sysInfoDialog = null;
+                if (_pg != null)
+                {
+                    _pg.SelectedObject = null;
+                    _pg = null;
+                }
+                _sv = null;
             };
             Children.Add(_sysInfoDialog);
 
@@ -129,14 +135,34 @@ public partial class AboutPage : Page
     public override int SortOrder => int.MaxValue;
     public override DockType DockType => DockType.Bottom;
 
+    protected override void OnAttachedToComposition(object? sender, EventArgs e)
+    {
+        base.OnAttachedToComposition(sender, e);
+        if (Window != null)
+        {
+            Window.MonitorChanged += OnWindowMonitorChanged;
+        }
+    }
+
     protected override void OnDetachingFromComposition(object? sender, EventArgs e)
     {
+        if (Window != null)
+        {
+            Window.MonitorChanged -= OnWindowMonitorChanged;
+        }
+
         base.OnDetachingFromComposition(sender, e);
-        //_sysInfoDialog?.Close();
+        _sysInfoDialog?.Close(animate: false);
         _sysInfoDialog = null;
-        _pg?.SelectedObject = null;
-        _pg = null;
+        if (_pg != null)
+        {
+            _pg.SelectedObject = null;
+            _pg = null;
+        }
+        _sv = null;
     }
+
+    private void OnWindowMonitorChanged(object? sender, EventArgs e) => _pg?.Source?.UpdatePropertiesValues();
 
     protected override void OnArranged(object? sender, EventArgs e)
     {
@@ -152,10 +178,6 @@ public partial class AboutPage : Page
     protected override void OnThemeDpiEvent(object? sender, ThemeDpiEventArgs e)
     {
         var theme = (GalleryTheme)GetWindowTheme();
-        Window!.MonitorChanged += (s, e2) =>
-        {
-            _pg?.Source?.UpdatePropertiesValues();
-        };
 
         _systemInfoButton.Height = theme.AboutPageSystemInfoButtonHeight;
         _mouseInPointerText.Padding = theme.AboutPageMouseInPointerTextBoxPadding;

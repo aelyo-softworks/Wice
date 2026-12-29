@@ -185,14 +185,17 @@ public static class AcrylicBrush
 
         var noiseDrawingSurface = device.CreateDrawingSurface(im.GetWinSize(), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
         using var interop = noiseDrawingSurface.AsComObject<ICompositionDrawingSurfaceInterop>();
-        using var dc = interop.BeginDraw();
-        dc.Clear(D3DCOLORVALUE.Transparent);
-        using (var bmp = dc.CreateBitmapFromWicBitmap(im))
+        try
         {
+            using var dc = interop.BeginDraw();
+            dc.Clear(D3DCOLORVALUE.Transparent);
+            using var bmp = dc.CreateBitmapFromWicBitmap(im);
             dc.DrawBitmap(bmp);
         }
-
-        interop.EndDraw();
+        finally
+        {
+            interop.EndDraw();
+        }
         var brush = device.Compositor.CreateSurfaceBrush(noiseDrawingSurface);
         brush.Stretch = CompositionStretch.None;
         brush.HorizontalAlignmentRatio = 0;
@@ -289,7 +292,7 @@ public static class AcrylicBrush
     {
         Wice.Utilities.ExceptionExtensions.ThrowIfNull(compositor, nameof(compositor));
 
-        var effectFactory = CreateAcrylicBrushCompositionEffectFactory(compositor, initialTintColor, initialLuminosityColor, useLegacyEffect, useWindowsAcrylic);
+        using var effectFactory = CreateAcrylicBrushCompositionEffectFactory(compositor, initialTintColor, initialLuminosityColor, useLegacyEffect, useWindowsAcrylic);
         var acrylicBrush = effectFactory.CreateBrush();
 
         if (useWindowsAcrylic)

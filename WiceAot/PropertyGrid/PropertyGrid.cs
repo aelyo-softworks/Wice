@@ -253,6 +253,21 @@ public partial class PropertyGrid<[DynamicallyAccessedMembers(DynamicallyAccesse
     {
         base.OnAttachedToComposition(sender, e);
         Splitter.RenderBrush = Compositor!.CreateColorBrush(GetWindowTheme().SplitterColor.ToColor());
+        if (SelectedObject is INotifyPropertyChanged npc)
+        {
+            npc.PropertyChanged -= OnSelectedObjectPropertyChanged;
+            npc.PropertyChanged += OnSelectedObjectPropertyChanged;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        if (SelectedObject is INotifyPropertyChanged npc)
+        {
+            npc.PropertyChanged -= OnSelectedObjectPropertyChanged;
+        }
+        base.OnDetachingFromComposition(sender, e);
     }
 
     /// <summary>
@@ -268,7 +283,21 @@ public partial class PropertyGrid<[DynamicallyAccessedMembers(DynamicallyAccesse
     /// </summary>
     /// <param name="sender">The selected object.</param>
     /// <param name="e">Property change event args.</param>
-    protected virtual void OnSelectedObjectPropertyChanged(object? sender, PropertyChangedEventArgs e) => GetPropertyVisuals(e.PropertyName ?? string.Empty)?.ValueVisual?.UpdateEditor();
+    protected virtual void OnSelectedObjectPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!LiveSync)
+            return;
+
+        var propertyName = e.PropertyName ?? string.Empty;
+        var win = Window;
+        if (win != null && !win.IsRunningAsMainThread)
+        {
+            win.RunTaskOnMainThread(() => GetPropertyVisuals(propertyName)?.ValueVisual?.UpdateEditor());
+            return;
+        }
+
+        GetPropertyVisuals(propertyName)?.ValueVisual?.UpdateEditor();
+    }
 
     /// <summary>
     /// Gets the UI visuals for a given property name.

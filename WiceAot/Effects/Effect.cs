@@ -12,7 +12,7 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
     private static readonly ConcurrentDictionary<Type, List<PropDef>> _properties = new();
 
     private readonly List<IGraphicsEffectSource?> _sources = [];
-    private readonly Lazy<IComObject<IPropertyValueStatics>> _statics = new(() =>
+    private static readonly Lazy<IComObject<IPropertyValueStatics>> _statics = new(() =>
 #if NETFRAMEWORK
         new ComObject<IPropertyValueStatics>(WinRTUtilities.GetActivationFactory<IPropertyValueStatics>("Windows.Foundation.PropertyValue"))!
 #else
@@ -124,7 +124,7 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
         /// <returns>HRESULT indicating success or failure.</returns>
         public HRESULT GetPropertyValue(Effect effect, out nint ptr)
         {
-            var statics = effect._statics.Value;
+            var statics = _statics.Value;
             var value = Property.GetValue(effect);
             if (value == null || Convert.IsDBNull(value))
                 return statics.Object.CreateEmpty(out ptr);
@@ -147,7 +147,11 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
                     return statics.Object.CreateChar16((char)value, out ptr);
 
                 case TypeCode.DateTime:
+#if NETFRAMEWORK
                     return statics.Object.CreateDateTime((DateTime)value, out ptr);
+#else
+                    return statics.Object.CreateDateTime(((DateTime)value).ToFileTimeUtc(), out ptr);
+#endif
 
                 case TypeCode.Double:
                     return statics.Object.CreateDouble((double)value, out ptr);
@@ -197,7 +201,11 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
                         return statics.Object.CreateRect((Rect)value, out ptr);
 
                     if (type == typeof(TimeSpan))
+#if NETFRAMEWORK
                         return statics.Object.CreateTimeSpan((TimeSpan)value, out ptr);
+#else
+                        return statics.Object.CreateTimeSpan(((TimeSpan)value).Ticks, out ptr);
+#endif
 
                     if (type == typeof(D2D_VECTOR_4F))
                         return statics.Object.CreateSingleArray(((D2D_VECTOR_4F)value).ToArray(), out ptr);

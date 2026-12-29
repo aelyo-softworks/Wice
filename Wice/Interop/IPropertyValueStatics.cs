@@ -38,7 +38,7 @@ public interface IPropertyValueStatics
     HRESULT CreateChar16(char value, out IntPtr propertyValue);
 
     [PreserveSig]
-    HRESULT CreateBoolean(bool value, out IntPtr propertyValue);
+    HRESULT CreateBoolean([MarshalAs(UnmanagedType.U1)] bool value, out IntPtr propertyValue);
 
     [PreserveSig]
     HRESULT CreateString([MarshalAs(UnmanagedType.CustomMarshaler, MarshalTypeRef = typeof(HStringMarshaler))] string value, out IntPtr propertyValue);
@@ -95,7 +95,7 @@ public interface IPropertyValueStatics
     HRESULT CreateChar16Array(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] char[] value, out IntPtr propertyValue);
 
     [PreserveSig]
-    HRESULT CreateBooleanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] bool[] value, out IntPtr propertyValue);
+    HRESULT CreateBooleanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1, SizeParamIndex = 0)] bool[] value, out IntPtr propertyValue);
 
     [PreserveSig]
     // .NET Framework is ok with this, but .NET 5+ isn't

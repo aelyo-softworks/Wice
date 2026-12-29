@@ -98,9 +98,9 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
     public RECT ClientRect { get { WiceCommons.GetClientRect(Handle, out var rc); return rc; } }
 
     /// <summary>
-    /// Gets or sets the big icon (WM_GETICON/WM_SETICON). Disposes previous icon if replaced.
+    /// Gets or sets the big icon (WM_GETICON/WM_SETICON). Disposes previous icon if replaced with a different handle.
     /// </summary>
-    public HICON IconHandle { get => new() { Value = WiceCommons.SendMessageW(Handle, MessageDecoder.WM_GETICON, new WPARAM { Value = WiceCommons.ICON_BIG }, LPARAM.Null).Value }; set { var ptr = WiceCommons.SendMessageW(Handle, MessageDecoder.WM_SETICON, new WPARAM { Value = WiceCommons.ICON_BIG }, new LPARAM { Value = value.Value }); if (ptr.Value != 0) { WiceCommons.DestroyIcon(new HICON { Value = ptr.Value }); } } }
+    public HICON IconHandle { get => new() { Value = WiceCommons.SendMessageW(Handle, MessageDecoder.WM_GETICON, new WPARAM { Value = WiceCommons.ICON_BIG }, LPARAM.Null).Value }; set { var ptr = WiceCommons.SendMessageW(Handle, MessageDecoder.WM_SETICON, new WPARAM { Value = WiceCommons.ICON_BIG }, new LPARAM { Value = value.Value }); if (ptr.Value != 0 && ptr.Value != value.Value) { WiceCommons.DestroyIcon(new HICON { Value = ptr.Value }); } } }
 
     /// <summary>
     /// Gets the current DPI for the window or the system default if unavailable.
@@ -233,7 +233,7 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
                     yield break;
 
                 yield return parent;
-                current = parent;
+                current = parent.Parent;
             }
             while (true);
         }
@@ -311,11 +311,19 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
             var dic = new Dictionary<string, nint>();
             BOOL enumProc(HWND h, PWSTR p1, HANDLE p2)
             {
-                var value = WiceCommons.GetPropW(h, p1);
-                var s = p1.ToString();
+                string? s;
+                if ((nuint)p1.Value < 0x10000)
+                {
+                    s = "#" + ((ulong)(nuint)p1.Value).ToString(CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    s = p1.ToString();
+                }
+
                 if (s != null)
                 {
-                    dic[s] = value;
+                    dic[s] = p2.Value;
                 }
                 return true;
             }
@@ -830,25 +838,39 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
     /// <inheritdoc />
     HRESULT IDropTarget.DragLeave()
     {
-        var e = new DragDropEventArgs(DragDropEventType.Leave);
-        OnDragDrop(e);
-        return WiceCommons.S_OK;
+        try
+        {
+            var e = new DragDropEventArgs(DragDropEventType.Leave);
+            OnDragDrop(e);
+            return WiceCommons.S_OK;
+        }
+        finally
+        {
+            _currentDataObject = null;
+        }
     }
 
     /// <inheritdoc />
     HRESULT IDropTarget.Drop(IDataObject dataObject, MODIFIERKEYS_FLAGS flags, POINTL pt, ref DROPEFFECT effect)
     {
-        var e = new DragDropEventArgs(DragDropEventType.Drop)
+        try
         {
-            DataObject = dataObject,
-            KeyFlags = flags,
-            Point = ScreenToClient(pt.ToPOINT()),
-            Effect = effect
-        };
+            var e = new DragDropEventArgs(DragDropEventType.Drop)
+            {
+                DataObject = dataObject,
+                KeyFlags = flags,
+                Point = ScreenToClient(pt.ToPOINT()),
+                Effect = effect
+            };
 
-        OnDragDrop(e);
-        effect = e.Effect;
-        return WiceCommons.S_OK;
+            OnDragDrop(e);
+            effect = e.Effect;
+            return WiceCommons.S_OK;
+        }
+        finally
+        {
+            _currentDataObject = null;
+        }
     }
 
     /// <inheritdoc />
@@ -1297,7 +1319,7 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
             }
             else
             {
-                center = WindowRect;
+                WiceCommons.GetWindowRect(hwndCenter, out center);
                 WiceCommons.GetMonitorInfoW(WiceCommons.MonitorFromWindow(hwndCenter, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST), ref mi);
                 area = mi.rcWork;
             }
@@ -1306,13 +1328,14 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
         {
             // center within parent client coordinates
             var hWndParent = ParentHandle;
-            area = ClientRect;
-            center = ClientRect;
+            WiceCommons.GetClientRect(hWndParent, out area);
+            WiceCommons.GetClientRect(hwndCenter, out center);
 #if NETFRAMEWORK
             WindowsFunctions.MapWindowPoints(hwndCenter, hWndParent, ref center, 2);
 #else
-            var pts = Unsafe.AsRef<POINT[]>(&center);
+            var pts = new POINT[] { new(center.left, center.top), new(center.right, center.bottom) };
             Functions.MapWindowPoints(hwndCenter, hWndParent, pts, 2);
+            center = new RECT(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
 #endif
         }
 

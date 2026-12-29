@@ -6,6 +6,8 @@
 public partial class TimerStoryboard(Window window) : Storyboard(window), IDisposable
 {
     private Timer? _timer;
+    private volatile bool _running;
+    private int _ticking;
 
     // ~15.6ms (approx. 64 Hz), matches typical desktop timer granularity.
     private const int _defaultPeriod = 999 / 64;
@@ -51,16 +53,42 @@ public partial class TimerStoryboard(Window window) : Storyboard(window), IDispo
     /// </param>
     public virtual void Start(TimeSpan period, TimeSpan? dueTime = null)
     {
-        Stop();
+        if (_running)
+        {
+            Stop();
+        }
         dueTime ??= TimeSpan.Zero;
         DisposeTimer();
+        _running = true;
         base.Start();
-        _timer = new Timer((state) => OnTick(), null, dueTime.Value, period);
+        _timer = new Timer(OnTimerTick, null, dueTime.Value, period);
+    }
+
+    private void OnTimerTick(object? state)
+    {
+        if (!_running)
+            return;
+
+        if (Interlocked.CompareExchange(ref _ticking, 1, 0) != 0)
+            return;
+
+        try
+        {
+            if (_running)
+            {
+                OnTick();
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _ticking, 0);
+        }
     }
 
     /// <inheritdoc/>
     public override void Stop()
     {
+        _running = false;
         DisposeTimer();
         base.Stop();
     }

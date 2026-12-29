@@ -31,7 +31,7 @@ internal partial class TestWindow : Window
         //AddUniformGridImmersiveColors();
         //AddUniformGridSysColors();
 
-        AddCustomFontTextBox();
+        //AddCustomFontTextBox();
         //AddTexBoxInDialog();
         //AddToolTip();
         //AddDocks();
@@ -61,7 +61,7 @@ internal partial class TestWindow : Window
         //LargeRichTextBox();
         //RichTextBoxFont();
         //LargeText();
-        //LargeTextSv();
+        LargeTextSv();
         //BigText();
         //BigTextSv();
 

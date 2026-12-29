@@ -5,7 +5,8 @@
 /// </summary>
 public abstract class Storyboard : AnimationObject
 {
-    private static readonly object _lock = new();
+    private readonly Lock _lock = new();
+    private volatile Animation[] _childrenSnapshot = [];
 
     /// <summary>
     /// Raised when the storyboard stops either explicitly via <see cref="Stop"/> or automatically when
@@ -59,12 +60,12 @@ public abstract class Storyboard : AnimationObject
     public virtual bool DontWaitForFirstTick { get; set; }
 
     /// <summary>
-    /// Gets a snapshot copy of <see cref="Children"/> taken under a private lock for safe enumeration.
+    /// Gets a thread-safe snapshot of <see cref="Children"/> for safe enumeration during ticks.
     /// </summary>
-    protected IReadOnlyList<Animation> LockedChildren { get { lock (_lock) { return (Animation[])[.. Children]; } } }
+    protected IReadOnlyList<Animation> LockedChildren => _childrenSnapshot;
 
     /// <summary>
-    /// Gets the aggregate duration of all child animations.
+    /// Gets the aggregate duration of all child animations (maximum across parallel children).
     /// </summary>
     public virtual TimeSpan Duration
     {
@@ -73,7 +74,10 @@ public abstract class Storyboard : AnimationObject
             var ts = TimeSpan.Zero;
             foreach (var child in LockedChildren)
             {
-                ts += child.Duration;
+                if (child.Duration > ts)
+                {
+                    ts = child.Duration;
+                }
             }
             return ts;
         }
@@ -93,6 +97,24 @@ public abstract class Storyboard : AnimationObject
     {
         switch (e.Action)
         {
+            case NotifyCollectionChangedAction.Reset:
+                var previous = _childrenSnapshot;
+                lock (_lock)
+                {
+                    _childrenSnapshot = [.. Children];
+                }
+
+                foreach (var item in previous)
+                {
+                    if (!Children.Contains(item))
+                    {
+                        item.Parent = null;
+                        item.OnDetachedFromParent(this, EventArgs.Empty);
+                        OnChildRemoved(item);
+                    }
+                }
+                return;
+
             case NotifyCollectionChangedAction.Remove:
             case NotifyCollectionChangedAction.Replace:
                 if (e.OldItems != null)
@@ -117,6 +139,11 @@ public abstract class Storyboard : AnimationObject
             case NotifyCollectionChangedAction.Add:
                 add();
                 break;
+        }
+
+        lock (_lock)
+        {
+            _childrenSnapshot = [.. Children];
         }
 
         void add()

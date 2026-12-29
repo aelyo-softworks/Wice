@@ -142,7 +142,19 @@ public class WicUtilities
             throw new ArgumentException(null, nameof(pointer));
 
         using var stream = new System.IO.UnmanagedMemoryStream(new IntPtrBuffer(pointer, byteLength), 0, byteLength);
-        return LoadBitmapSource(stream, WICDecodeOptions.WICDecodeMetadataCacheOnLoad);
+#if NETFRAMEWORK
+        // Materialize decoded pixels into an in-memory WIC bitmap before disposing stream.
+        using var source = LoadBitmapSource(stream, WICDecodeOptions.WICDecodeMetadataCacheOnLoad);
+        return WICImagingFactory.CreateBitmapFromSource(source, WICBitmapCreateCacheOption.WICBitmapCacheOnLoad);
+#else
+        // Materialize decoded pixels into an in-memory WIC bitmap before disposing stream.
+        using var source = LoadBitmapSource(stream, WICDecodeOptions.WICDecodeMetadataCacheOnLoad);
+        return WicImagingFactory.WithFactory(factory =>
+        {
+            factory.Object.CreateBitmapFromSource(source.Object, WICBitmapCreateCacheOption.WICBitmapCacheOnLoad, out var bmp).ThrowOnError();
+            return new ComObject<IWICBitmapSource>(bmp);
+        });
+#endif
     }
 
 #if NETFRAMEWORK

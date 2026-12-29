@@ -75,6 +75,9 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
         if (bounds.IsEmpty)
             throw new ArgumentException(null, nameof(bounds));
 
+        if (_table.ContainsKey(node))
+            throw new ArgumentException("An item with the same key has already been added.", nameof(node));
+
         var parent = _root.Insert(node, bounds);
         _table.Add(node, parent);
     }
@@ -218,52 +221,51 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
             }
         }
 
-        public Quadrant Insert(T node, D2D_RECT_F bounds)
+        private const int MaxDepth = 32;
+        private const float MinQuadrantSize = 1f;
+
+        public Quadrant Insert(T node, D2D_RECT_F bounds, int depth = 0)
         {
             if (bounds.IsEmpty)
                 throw new ArgumentException(null, nameof(bounds));
 
-            var w = Bounds.Width / 2;
-            if (w == 0)
+            if (depth < MaxDepth)
             {
-                w = 1;
-            }
+                var w = Bounds.Width / 2;
+                var h = Bounds.Height / 2;
+                if (w >= MinQuadrantSize && h >= MinQuadrantSize)
+                {
+                    var topLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top, w, h);
+                    var topRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top, w, h);
+                    var bottomLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top + h, w, h);
+                    var bottomRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top + h, w, h);
 
-            var h = Bounds.Height / 2;
-            if (h == 0)
-            {
-                h = 1;
-            }
+                    Quadrant? child = null;
+                    if (topLeft.Contains(bounds))
+                    {
+                        _topLeft ??= new Quadrant(_quadTree, this, topLeft);
+                        child = _topLeft;
+                    }
+                    else if (topRight.Contains(bounds))
+                    {
+                        _topRight ??= new Quadrant(_quadTree, this, topRight);
+                        child = _topRight;
+                    }
+                    else if (bottomLeft.Contains(bounds))
+                    {
+                        _bottomLeft ??= new Quadrant(_quadTree, this, bottomLeft);
+                        child = _bottomLeft;
+                    }
+                    else if (bottomRight.Contains(bounds))
+                    {
+                        _bottomRight ??= new Quadrant(_quadTree, this, bottomRight);
+                        child = _bottomRight;
+                    }
 
-            var topLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top, w, h);
-            var topRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top, w, h);
-            var bottomLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top + h, w, h);
-            var bottomRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top + h, w, h);
-
-            Quadrant? child = null;
-            if (topLeft.Contains(bounds))
-            {
-                _topLeft ??= new Quadrant(_quadTree, this, topLeft);
-                child = _topLeft;
+                    if (child != null)
+                        return child.Insert(node, bounds, depth + 1);
+                }
             }
-            else if (topRight.Contains(bounds))
-            {
-                _topRight ??= new Quadrant(_quadTree, this, topRight);
-                child = _topRight;
-            }
-            else if (bottomLeft.Contains(bounds))
-            {
-                _bottomLeft ??= new Quadrant(_quadTree, this, bottomLeft);
-                child = _bottomLeft;
-            }
-            else if (bottomRight.Contains(bounds))
-            {
-                _bottomRight ??= new Quadrant(_quadTree, this, bottomRight);
-                child = _bottomRight;
-            }
-
-            if (child != null)
-                return child.Insert(node, bounds);
 
             var n = new QuadNode(node, bounds);
             var nodes = _nodes;
@@ -283,15 +285,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
 
         public IEnumerable<QuadNode> GetIntersectingNodes(D2D_RECT_F bounds)
         {
-            var w = Bounds.Width / 2;
-            var h = Bounds.Height / 2;
-
-            var topLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top, w, h);
-            var topRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top, w, h);
-            var bottomLeft = D2D_RECT_F.Sized(Bounds.left, Bounds.top + h, w, h);
-            var bottomRight = D2D_RECT_F.Sized(Bounds.left + w, Bounds.top + h, w, h);
-
-            if (_topLeft != null && topLeft.IntersectsWith(bounds))
+            if (_topLeft != null && _topLeft.Bounds.IntersectsWith(bounds))
             {
                 foreach (var node in _topLeft.GetIntersectingNodes(bounds))
                 {
@@ -299,7 +293,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
                 }
             }
 
-            if (_topRight != null && topRight.IntersectsWith(bounds))
+            if (_topRight != null && _topRight.Bounds.IntersectsWith(bounds))
             {
                 foreach (var node in _topRight.GetIntersectingNodes(bounds))
                 {
@@ -307,7 +301,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
                 }
             }
 
-            if (_bottomLeft != null && bottomLeft.IntersectsWith(bounds))
+            if (_bottomLeft != null && _bottomLeft.Bounds.IntersectsWith(bounds))
             {
                 foreach (var node in _bottomLeft.GetIntersectingNodes(bounds))
                 {
@@ -315,7 +309,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
                 }
             }
 
-            if (_bottomRight != null && bottomRight.IntersectsWith(bounds))
+            if (_bottomRight != null && _bottomRight.Bounds.IntersectsWith(bounds))
             {
                 foreach (var node in _bottomRight.GetIntersectingNodes(bounds))
                 {

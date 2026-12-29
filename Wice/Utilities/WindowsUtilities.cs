@@ -34,22 +34,34 @@ public static class WindowsUtilities
         if (h == IntPtr.Zero)
             return key;
 
-        var oldLcid = GetThreadUILanguage();
-        SetThreadUILanguage((ushort)lcid);
+        try
+        {
+            var oldLcid = GetThreadUILanguage();
+            int ret;
+            IntPtr ptr;
+            SetThreadUILanguage((ushort)lcid);
+            try
+            {
+                ret = LoadString(h, id, out ptr, 0);
+            }
+            finally
+            {
+                SetThreadUILanguage(oldLcid);
+            }
 
-        var ret = LoadString(h, id, out var ptr, 0);
+            if (ret == 0)
+                return key;
 
-        SetThreadUILanguage(oldLcid);
-
-        if (ret == 0)
-            return key;
-
-        // each string starts with its size (a bit like a bstr)
-        var len = Marshal.ReadInt16(ptr, -2);
-        str = len > 0 ? Marshal.PtrToStringUni(ptr, len) : key;
-        _loadedStrings[key] = str;
-        FreeLibrary(h);
-        return str;
+            // each string starts with its size (a bit like a bstr)
+            var len = Marshal.ReadInt16(ptr, -2);
+            str = len > 0 ? Marshal.PtrToStringUni(ptr, len) : key;
+            _loadedStrings[key] = str;
+            return str;
+        }
+        finally
+        {
+            FreeLibrary(h);
+        }
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode)]

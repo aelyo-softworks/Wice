@@ -6,7 +6,7 @@ namespace Wice.Interop;
 // the IInspectable slots are declared here rather than inherited,
 // because the COM generator re-declares inherited methods without XML documentation.
 [SupportedOSPlatform("windows8.0")]
-[GeneratedComInterface, Guid("629BDBC8-D932-4FF4-96B9-8D96C5C1E858")]
+[GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper), Guid("629BDBC8-D932-4FF4-96B9-8D96C5C1E858")]
 public partial interface IPropertyValueStatics
 {
     [PreserveSig]
@@ -67,7 +67,7 @@ public partial interface IPropertyValueStatics
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateBoolean([MarshalAs(UnmanagedType.Bool)] bool value, out nint propertyValue);
+    HRESULT CreateBoolean([MarshalAs(UnmanagedType.U1)] bool value, out nint propertyValue);
 
     [PreserveSig]
     HRESULT CreateString(HSTRING value, out nint propertyValue);
@@ -82,11 +82,11 @@ public partial interface IPropertyValueStatics
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateDateTime(DateTime value, out nint propertyValue);
+    HRESULT CreateDateTime(long value, out nint propertyValue);
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateTimeSpan(TimeSpan value, out nint propertyValue);
+    HRESULT CreateTimeSpan(long value, out nint propertyValue);
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
@@ -142,7 +142,7 @@ public partial interface IPropertyValueStatics
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateBooleanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0, ArraySubType = UnmanagedType.Bool)] bool[] value, out nint propertyValue);
+    HRESULT CreateBooleanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0, ArraySubType = UnmanagedType.U1)] bool[] value, out nint propertyValue);
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
@@ -158,11 +158,11 @@ public partial interface IPropertyValueStatics
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateDateTimeArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] DateTime[] value, out nint propertyValue);
+    HRESULT CreateDateTimeArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] long[] value, out nint propertyValue);
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]
-    HRESULT CreateTimeSpanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] TimeSpan[] value, out nint propertyValue);
+    HRESULT CreateTimeSpanArray(int valueSize, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] long[] value, out nint propertyValue);
 
     [PreserveSig]
     [return: MarshalAs(UnmanagedType.Error)]

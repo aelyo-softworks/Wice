@@ -138,7 +138,14 @@ public static partial class ShellUtilities
         {
             foreach (var filePath in filePaths)
             {
-                SHParseDisplayName(PWSTR.From(filePath), ctx.Object, out var pidl, 0, 0).ThrowOnError();
+                nint pidl;
+                unsafe
+                {
+                    fixed (char* pFilePath = filePath)
+                    {
+                        SHParseDisplayName(new PWSTR(pFilePath), ctx.Object, out pidl, 0, 0).ThrowOnError();
+                    }
+                }
                 pidls.Add(pidl);
             }
 

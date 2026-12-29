@@ -13,7 +13,9 @@ public partial class ApplicationScheduler : TaskScheduler, IDisposable
     private readonly AutoResetEvent _stop = new(false);
     private readonly AutoResetEvent _dequeue = new(false);
     private readonly nint[] _waitHandles = new nint[DequeueIndex + 1];
-    private bool _disposedValue;
+    private readonly Lock _handleLock = new();
+    private long _lastDequeueTicks;
+    private volatile bool _disposedValue;
 
     /// <summary>
     /// Occurs immediately before a queued task is executed by <see cref="Dequeue(bool)"/>.
@@ -88,58 +90,115 @@ public partial class ApplicationScheduler : TaskScheduler, IDisposable
     /// </returns>
     protected unsafe internal BOOL GetMessage(out MSG msg, HWND hWnd, uint wMsgFilterMin, uint wMsgFilterMax)
     {
-        if (_disposedValue || _stop.SafeWaitHandle.IsInvalid || _dequeue.SafeWaitHandle.IsInvalid)
+        if (_disposedValue)
         {
             msg = new MSG { message = Application.WM_HOSTQUIT };
             return false;
         }
 
-        var count = _waitHandles.Length;
-        fixed (nint* waitHandles = _waitHandles)
+        var stopRef = false;
+        var dequeueRef = false;
+        lock (_handleLock)
         {
-            do
+            if (_disposedValue || _stop.SafeWaitHandle.IsInvalid || _dequeue.SafeWaitHandle.IsInvalid)
             {
-                var evt = Functions.MsgWaitForMultipleObjectsEx(
-                    (uint)count,
-                    (nint)waitHandles,
-                    (uint)WaitTimeout,
-                    QUEUE_STATUS_FLAGS.QS_ALLINPUT,
-                    MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS.MWMO_INPUTAVAILABLE);
-                if (evt == WAIT_EVENT.WAIT_FAILED)
-                {
-#if DEBUG
-                    throw new WiceException("0034: GetMessage wait failed.");
-#else
-                    msg = new MSG { message = Application.WM_HOSTQUIT };
-                    return -1;
-#endif
-                }
-
-                var ie = (int)evt;
-                if (ie == count) // new input available
-                {
-                    var ret = Functions.PeekMessageW(out msg, hWnd, wMsgFilterMin, wMsgFilterMax, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE);
-                    if (msg.message == MessageDecoder.WM_QUIT) // WM_QUIT is a special message that indicates the application should stop processing messages
-                        return false;
-
-                    if (ret)
-                        return ret;
-
-                    continue;
-                }
-
-                if (ie == StopIndex)
-                {
-                    msg = new MSG { message = Application.WM_HOSTQUIT };
-                    return false;
-                }
-
-                if (ie == DequeueIndex)
-                {
-                    Dequeue(true);
-                }
+                msg = new MSG { message = Application.WM_HOSTQUIT };
+                return false;
             }
-            while (true);
+
+            _stop.SafeWaitHandle.DangerousAddRef(ref stopRef);
+            _dequeue.SafeWaitHandle.DangerousAddRef(ref dequeueRef);
+        }
+
+        try
+        {
+            var count = _waitHandles.Length;
+            fixed (nint* waitHandles = _waitHandles)
+            {
+                do
+                {
+                    if (_disposedValue)
+                    {
+                        msg = new MSG { message = Application.WM_HOSTQUIT };
+                        return false;
+                    }
+
+                    var waitMs = (uint)WaitTimeout;
+                    if (DequeueTimeout > 0 && !_tasks.IsEmpty)
+                    {
+                        waitMs = (uint)Math.Min(WaitTimeout, Math.Max(1, DequeueTimeout));
+                    }
+
+                    var evt = Functions.MsgWaitForMultipleObjectsEx(
+                        (uint)count,
+                        (nint)waitHandles,
+                        waitMs,
+                        QUEUE_STATUS_FLAGS.QS_ALLINPUT,
+                        MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS.MWMO_INPUTAVAILABLE);
+                    if (evt == WAIT_EVENT.WAIT_FAILED)
+                    {
+                        if (_disposedValue)
+                        {
+                            msg = new MSG { message = Application.WM_HOSTQUIT };
+                            return false;
+                        }
+#if DEBUG
+                        throw new WiceException("0034: GetMessage wait failed.");
+#else
+                        msg = new MSG { message = Application.WM_HOSTQUIT };
+                        return -1;
+#endif
+                    }
+
+                    if (evt == WAIT_EVENT.WAIT_TIMEOUT)
+                    {
+                        if (!_tasks.IsEmpty)
+                        {
+                            Dequeue(true);
+                        }
+                        continue;
+                    }
+
+                    var ie = (int)evt;
+                    if (ie == count) // new input available
+                    {
+                        var ret = Functions.PeekMessageW(out msg, hWnd, wMsgFilterMin, wMsgFilterMax, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE);
+                        if (ret)
+                        {
+                            if (msg.message == MessageDecoder.WM_QUIT) // WM_QUIT is a special message that indicates the application should stop processing messages
+                                return false;
+
+                            return ret;
+                        }
+
+                        continue;
+                    }
+
+                    if (ie == StopIndex)
+                    {
+                        msg = new MSG { message = Application.WM_HOSTQUIT };
+                        return false;
+                    }
+
+                    if (ie == DequeueIndex)
+                    {
+                        Dequeue(true);
+                    }
+                }
+                while (true);
+            }
+        }
+        finally
+        {
+            if (dequeueRef)
+            {
+                _dequeue.SafeWaitHandle.DangerousRelease();
+            }
+
+            if (stopRef)
+            {
+                _stop.SafeWaitHandle.DangerousRelease();
+            }
         }
     }
 
@@ -166,15 +225,27 @@ public partial class ApplicationScheduler : TaskScheduler, IDisposable
         if (_disposedValue)
             return false;
 
-        if (DequeueTimeout <= 0)
-            return _dequeue != null && _dequeue.Set();
+        var timeout = DequeueTimeout;
+        if (timeout > 0)
+        {
+            var now = Environment.TickCount64;
+            var last = Interlocked.Read(ref _lastDequeueTicks);
+            if ((now - last) < timeout)
+                return false;
 
-        var ts = DateTime.Now - LastDequeue;
-        if (ts.TotalMilliseconds < DequeueTimeout)
-            return false;
+            if (Interlocked.CompareExchange(ref _lastDequeueTicks, now, last) != last)
+                return false;
 
-        LastDequeue = DateTime.Now;
-        return _dequeue != null && _dequeue.Set();
+            LastDequeue = DateTime.Now;
+        }
+
+        lock (_handleLock)
+        {
+            if (_disposedValue)
+                return false;
+
+            return _dequeue.Set();
+        }
     }
 
     /// <summary>
@@ -222,18 +293,23 @@ public partial class ApplicationScheduler : TaskScheduler, IDisposable
         {
             if (disposing)
             {
-                _stop.Set();
-                _stop.SafeDispose();
-
-                _dequeue.SafeDispose();
-
                 if (DequeueOnDispose)
                 {
                     Dequeue(true);
                 }
-            }
 
-            _disposedValue = true;
+                lock (_handleLock)
+                {
+                    _disposedValue = true;
+                    _stop.Set();
+                    _stop.SafeDispose();
+                    _dequeue.SafeDispose();
+                }
+            }
+            else
+            {
+                _disposedValue = true;
+            }
         }
     }
 }

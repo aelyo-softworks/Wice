@@ -275,12 +275,15 @@ public static class UIExtensions
             return null;
 
         var vb = new D2D1_SVG_VIEWBOX();
-        if (element.Object.GetAttributeValue(
-            PWSTR.From("viewBox"),
-            D2D1_SVG_ATTRIBUTE_POD_TYPE.D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX,
-            (nint)(&vb),
-            (uint)sizeof(D2D1_SVG_VIEWBOX)).IsSuccess)
-            return vb;
+        fixed (char* pViewBox = "viewBox")
+        {
+            if (element.Object.GetAttributeValue(
+                new PWSTR(pViewBox),
+                D2D1_SVG_ATTRIBUTE_POD_TYPE.D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX,
+                (nint)(&vb),
+                (uint)sizeof(D2D1_SVG_VIEWBOX)).IsSuccess)
+                return vb;
+        }
 
         return null;
     }
@@ -710,20 +713,31 @@ public static class UIExtensions
             return;
 
 #if NETFRAMEWORK
-        var interop = surface.ComCast<ICompositionDrawingSurfaceInterop>();
-        using var surfaceInterop = new ComObject<ICompositionDrawingSurfaceInterop>(interop);
-        using (var dc = surfaceInterop.BeginDraw(rect))
+        using var surfaceInterop = surface.AsComObject<ICompositionDrawingSurfaceInterop>()!;
+        try
         {
-            drawAction(dc);
+            using (var dc = surfaceInterop.BeginDraw(rect))
+            {
+                drawAction(dc);
+            }
         }
-        surfaceInterop.EndDraw();
+        finally
+        {
+            surfaceInterop.EndDraw();
+        }
 #else
         using var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>();
-        using (var dc = interop.BeginDraw<ID2D1DeviceContext>(rect))
+        try
         {
-            drawAction(dc);
+            using (var dc = interop.BeginDraw<ID2D1DeviceContext>(rect))
+            {
+                drawAction(dc);
+            }
         }
-        interop.EndDraw();
+        finally
+        {
+            interop.EndDraw();
+        }
 #endif
     }
 
@@ -749,22 +763,31 @@ public static class UIExtensions
             return default;
 
 #if NETFRAMEWORK
-        var interop = surface.ComCast<ICompositionDrawingSurfaceInterop>();
-        using (var surfaceInterop = new ComObject<ICompositionDrawingSurfaceInterop>(interop))
+        using var surfaceInterop = surface.AsComObject<ICompositionDrawingSurfaceInterop>()!;
+        try
         {
             using (var dc = surfaceInterop.BeginDraw())
             {
                 item = drawAction(dc);
             }
+        }
+        finally
+        {
             surfaceInterop.EndDraw();
         }
 #else
         using var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>();
-        using (var dc = interop.BeginDraw<ID2D1DeviceContext>())
+        try
         {
-            item = drawAction(dc);
+            using (var dc = interop.BeginDraw<ID2D1DeviceContext>())
+            {
+                item = drawAction(dc);
+            }
         }
-        interop.EndDraw();
+        finally
+        {
+            interop.EndDraw();
+        }
 #endif
         return item;
     }
@@ -811,13 +834,16 @@ public static class UIExtensions
             // we must test this or BeginDraw will fail
             var isize = new SizeInt32 { Width = (int)size.X, Height = (int)size.Y };
             var max = Window.MaximumBitmapSize;
-            if (isize.Width > max || isize.Width > max)
+            if (isize.Width > max || isize.Height > max)
                 return surface;
 
-            if (isize.Width == 0 || isize.Height == 0)
-                return surface;
+            if (isize.Width <= 0 || isize.Height <= 0)
+                return null;
 
-            surface?.Resize(isize);
+            if (surface.SizeInt32.Width != isize.Width || surface.SizeInt32.Height != isize.Height)
+            {
+                surface.Resize(isize);
+            }
         }
         return surface;
     }

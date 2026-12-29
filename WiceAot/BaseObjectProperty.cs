@@ -69,12 +69,19 @@ public class BaseObjectProperty : IEquatable<BaseObjectProperty>
     {
         ExceptionExtensions.ThrowIfNull(name, nameof(name));
         ExceptionExtensions.ThrowIfNull(type, nameof(type));
+        BaseObjectProperty? best = null;
         foreach (var kv in _allProperties)
         {
-            if (kv.Value.Name == name && kv.Value.DeclaringType.IsAssignableFrom(type))
-                return kv.Value;
+            var prop = kv.Value;
+            if (prop.Name == name && prop.DeclaringType.IsAssignableFrom(type))
+            {
+                if (best == null || best.DeclaringType.IsAssignableFrom(prop.DeclaringType))
+                {
+                    best = prop;
+                }
+            }
         }
-        return null;
+        return best;
     }
 
 #if !NETFRAMEWORK
@@ -187,7 +194,7 @@ public class BaseObjectProperty : IEquatable<BaseObjectProperty>
         else
         {
             // Normalize default value to the declared type.
-            if (!property.Type.GetType().IsAssignableFrom(property.DefaultValue.GetType()))
+            if (!property.Type.IsAssignableFrom(property.DefaultValue.GetType()))
             {
 #if NETFRAMEWORK
                 property.DefaultValue = Conversions.ChangeType(property.DefaultValue, property.Type);
@@ -200,11 +207,7 @@ public class BaseObjectProperty : IEquatable<BaseObjectProperty>
         property.IsFrozen = true;
 
         _allProperties[property.Id] = property;
-        if (!_propertiesPerType.TryGetValue(property.DeclaringType, out var dic))
-        {
-            dic = new ConcurrentDictionary<string, BaseObjectProperty>();
-            _propertiesPerType.AddOrUpdate(property.DeclaringType, dic, (k, o) => o);
-        }
+        var dic = _propertiesPerType.GetOrAdd(property.DeclaringType, static _ => new ConcurrentDictionary<string, BaseObjectProperty>());
 
         HandleOverrides(property.DeclaringType, property);
 

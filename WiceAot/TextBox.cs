@@ -972,7 +972,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 #if NETFRAMEWORK
                         layout.Object.SetLocaleName((string)range.Value, range.Range).ThrowOnError();
 #else
-                        layout.Object.SetLocaleName(PWSTR.From((string)range.Value!), range.Range).ThrowOnError();
+                        unsafe
+                        {
+                            fixed (char* pLocale = (string)range.Value!)
+                            {
+                                layout.Object.SetLocaleName(new PWSTR(pLocale), range.Range).ThrowOnError();
+                            }
+                        }
 #endif
                     }
                     break;
@@ -1004,7 +1010,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 #if NETFRAMEWORK
                         layout.Object.SetFontFamilyName((string)range.Value, range.Range).ThrowOnError();
 #else
-                        layout.Object.SetFontFamilyName(PWSTR.From((string)range.Value!), range.Range).ThrowOnError();
+                        unsafe
+                        {
+                            fixed (char* pFontFamily = (string)range.Value!)
+                            {
+                                layout.Object.SetFontFamilyName(new PWSTR(pFontFamily), range.Range).ThrowOnError();
+                            }
+                        }
 #endif
                     }
                     break;
@@ -1303,6 +1315,8 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
             return;
         }
 
+        using var disposedBrush = brush;
+
         var padding = Padding;
         var origin = _origin;
         var rr = RelativeRenderRect.Size;
@@ -1404,10 +1418,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                         // Note that an ideal layout will return fractional values, so you may see slivers between the selection ranges,
                         // due to the per-primitive antialiasing of the edges unless it is disabled (better for performance anyway).
                         context.DeviceContext.Object.SetAntialiasMode(D2D1_ANTIALIAS_MODE.D2D1_ANTIALIAS_MODE_ALIASED);
-                        foreach (var htm in hitTestMetrics)
+                        using (var selectionBrush = GetSelectionBrush(context, brush))
                         {
-                            var highlightRect = new D2D_RECT_F(htm.left, htm.top, htm.left + htm.width, htm.top + htm.height);
-                            context.DeviceContext.Object.FillRectangle(highlightRect, GetSelectionBrush(context, brush).Object);
+                            foreach (var htm in hitTestMetrics)
+                            {
+                                var highlightRect = new D2D_RECT_F(htm.left, htm.top, htm.left + htm.width, htm.top + htm.height);
+                                context.DeviceContext.Object.FillRectangle(highlightRect, selectionBrush.Object);
+                            }
                         }
 
                         context.DeviceContext.Object.SetAntialiasMode(D2D1_ANTIALIAS_MODE.D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -2177,8 +2194,15 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
             newLayout.SetFontFamilyName(caretFormat.fontFamilyName, range);
             newLayout.SetLocaleName(caretFormat.localeName, range);
 #else
-            newLayout.SetFontFamilyName(PWSTR.From(caretFormat.fontFamilyName), range);
-            newLayout.SetLocaleName(PWSTR.From(caretFormat.localeName), range);
+            unsafe
+            {
+                fixed (char* pFontFamily = caretFormat.fontFamilyName)
+                fixed (char* pLocale = caretFormat.localeName)
+                {
+                    newLayout.SetFontFamilyName(new PWSTR(pFontFamily), range);
+                    newLayout.SetLocaleName(new PWSTR(pLocale), range);
+                }
+            }
 #endif
             newLayout.SetFontWeight(caretFormat.fontWeight, range);
             newLayout.SetFontStyle(caretFormat.fontStyle, range);
@@ -2210,7 +2234,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 #if NETFRAMEWORK
                 newLayout.SetFontFamilyName(fontFamilyName, range);
 #else
-                newLayout.SetFontFamilyName(PWSTR.From(fontFamilyName), range);
+                unsafe
+                {
+                    fixed (char* pFontFamily = fontFamilyName)
+                    {
+                        newLayout.SetFontFamilyName(new PWSTR(pFontFamily), range);
+                    }
+                }
 #endif
             }
 
@@ -2258,7 +2288,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 #if NETFRAMEWORK
                 newLayout.SetLocaleName(locale, range);
 #else
-                newLayout.SetLocaleName(PWSTR.From(locale), range);
+                unsafe
+                {
+                    fixed (char* pLocale = locale)
+                    {
+                        newLayout.SetLocaleName(new PWSTR(pLocale), range);
+                    }
+                }
 #endif
             }
         }

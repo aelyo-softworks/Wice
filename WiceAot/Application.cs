@@ -176,7 +176,7 @@ public partial class Application : IDisposable
         var hwnd = msg.hwnd;
         if (_applications?.Count > 1 && hwnd != IntPtr.Zero)
         {
-            var window = Windows.FirstOrDefault(w => w.Handle.Equals(hwnd));
+            var window = AllWindows.FirstOrDefault(w => w.Handle.Equals(hwnd));
             if (window != null && window.ManagedThreadId != MainThreadId)
             {
                 // that may be normal if we have multiple applications running since we don't filter messages in GetMessageW
@@ -279,6 +279,10 @@ public partial class Application : IDisposable
                 if (!HandleMessage(msg))
                     return ExitLoopReason.UnhandledMessage;
             }
+            else
+            {
+                WiceCommons.WaitMessage();
+            }
         } while (true);
     }
 
@@ -343,12 +347,14 @@ public partial class Application : IDisposable
                 RemoveWindow(window, true);
             }
 
+            ResourceManager.Dispose();
+
 #if NETFRAMEWORK
             Marshal.ReleaseComObject(DispatcherQueueController);
 #else
             DispatcherQueueController.Dispose();
 #endif
-            _applications?.TryRemove(Environment.CurrentManagedThreadId, out _);
+            _applications?.TryRemove(MainThreadId, out _);
             OnApplicationExit(this, EventArgs.Empty);
             _disposedValue = true;
         }
@@ -429,7 +435,7 @@ public partial class Application : IDisposable
     /// <summary>
     /// Gets or sets a value indicating whether to enable the DXGI debug layer when available.
     /// </summary>
-    public static bool UseDebugLayer { get => _useDebugLayer && DXGIFunctions.IsDebugLayerAvailable; set => _useDebugLayer = true; }
+    public static bool UseDebugLayer { get => _useDebugLayer && DXGIFunctions.IsDebugLayerAvailable; set => _useDebugLayer = value; }
 
     /// <summary>
     /// Gets the HMODULE of the current process.
@@ -515,7 +521,16 @@ public partial class Application : IDisposable
     /// <summary>
     /// Gets a value indicating whether any fatal errors have been recorded but not shown.
     /// </summary>
-    public static bool HasErrors => _errors.Count > 0;
+    public static bool HasErrors
+    {
+        get
+        {
+            lock (_errorsLock)
+            {
+                return _errors.Count > 0;
+            }
+        }
+    }
 
     /// <summary>
     /// Retrieves the list of errors that have been recorded.
@@ -616,13 +631,18 @@ public partial class Application : IDisposable
                 return func(hwnd);
         }
 
-        if (_errors.Count == 0)
-            return false;
-
         if (IsFatalErrorShowing)
             return false;
 
-        var errors = _errors.ToArray();
+        Exception[] errors;
+        lock (_errorsLock)
+        {
+            if (_errors.Count == 0)
+                return false;
+
+            errors = _errors.ToArray();
+        }
+
         IsFatalErrorShowing = true;
         try
         {
@@ -650,7 +670,7 @@ public partial class Application : IDisposable
                 var sb = new StringBuilder();
                 foreach (var error in errors)
                 {
-                    if (j > 0)
+                    if (j > 1)
                     {
                         sb.AppendLine();
                         sb.AppendLine();
@@ -684,7 +704,10 @@ public partial class Application : IDisposable
 #endif
             if (shown && options.ClearErrorsOnShown)
             {
-                _errors.Clear(); // clear errors to prevent showing them again
+                lock (_errorsLock)
+                {
+                    _errors.Clear(); // clear errors to prevent showing them again
+                }
             }
             return shown;
         }

@@ -473,7 +473,7 @@ public static partial class IOUtilities
         return hr;
     }
 
-    private static HRESULT EnsureNativeDllLoaded(string nativeDllName, Assembly? assembly)
+    private static unsafe HRESULT EnsureNativeDllLoaded(string nativeDllName, Assembly? assembly)
     {
         HMODULE h;
         if (assembly != null)
@@ -481,7 +481,10 @@ public static partial class IOUtilities
             var asmPath = GetDllPathFromAssemblyResources(assembly, nativeDllName);
             if (asmPath != null)
             {
-                h = Functions.LoadLibraryW(PWSTR.From(asmPath));
+                fixed (char* pAsmPath = asmPath)
+                {
+                    h = Functions.LoadLibraryW(new PWSTR(pAsmPath));
+                }
                 if (h.Value != 0)
                     return Constants.S_OK;
 
@@ -493,7 +496,10 @@ public static partial class IOUtilities
         foreach (var path in GetPossiblePaths(nativeDllName))
         {
             firstPath ??= path;
-            h = Functions.LoadLibraryW(PWSTR.From(path));
+            fixed (char* pPath = path)
+            {
+                h = Functions.LoadLibraryW(new PWSTR(pPath));
+            }
             if (h.Value != 0)
                 return Constants.S_OK;
         }
@@ -501,7 +507,10 @@ public static partial class IOUtilities
         if (firstPath == null)
             return ERROR_MOD_NOT_FOUND;
 
-        h = Functions.LoadLibraryW(PWSTR.From(firstPath));
+        fixed (char* pFirstPath = firstPath)
+        {
+            h = Functions.LoadLibraryW(new PWSTR(pFirstPath));
+        }
         if (h.Value != 0)
             return Constants.S_OK;
 
@@ -548,7 +557,7 @@ public static partial class IOUtilities
         {
             // fallback to any that's not arch specific
             var allArchs = new[] { "x86", "x64", "arm64" };
-            name = names.FirstOrDefault(n => allArchs.All(a => !n.Contains(a)) && n.EndsWith(dllName, StringComparison.OrdinalIgnoreCase));
+            name = names.FirstOrDefault(n => allArchs.All(a => !n.Contains(a, StringComparison.OrdinalIgnoreCase)) && n.EndsWith(dllName, StringComparison.OrdinalIgnoreCase));
         }
         if (name == null)
             return null;
@@ -570,8 +579,34 @@ public static partial class IOUtilities
                 Directory.CreateDirectory(dir);
             }
 
-            using var file = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            stream.CopyTo(file);
+            var stagingPath = System.IO.Path.Combine(dir, dllName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var file = new FileStream(stagingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.CopyTo(file);
+                }
+
+                try
+                {
+                    File.Move(stagingPath, tempPath, overwrite: true);
+                }
+                catch (IOException)
+                {
+                    // Another process likely extracted or loaded tempPath concurrently.
+                    if (!File.Exists(tempPath))
+                        throw;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    if (!File.Exists(tempPath))
+                        throw;
+                }
+            }
+            finally
+            {
+                FileDelete(stagingPath, false, false);
+            }
         }
         return tempPath;
     }

@@ -74,7 +74,7 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
             typeof(T) == typeof(int) || typeof(T) == typeof(uint) ||
             typeof(T) == typeof(byte) || typeof(T) == typeof(sbyte) ||
             typeof(T) == typeof(long) || typeof(T) == typeof(ulong))
-            return (T)(object)100;
+            return T.CreateChecked(100);
 
         if (typeof(T) == typeof(float))
             return (T)(object)1f;

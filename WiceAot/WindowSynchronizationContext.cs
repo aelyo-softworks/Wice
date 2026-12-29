@@ -9,31 +9,60 @@ public class WindowSynchronizationContext : SynchronizationContext
     private SynchronizationContext? _previous;
 
     /// <summary>
+    /// Initializes a new instance of the <see cref="WindowSynchronizationContext"/> class bound to the current managed thread.
+    /// </summary>
+    public WindowSynchronizationContext()
+        : this(Environment.CurrentManagedThreadId)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WindowSynchronizationContext"/> class bound to the specified managed thread.
+    /// </summary>
+    /// <param name="managedThreadId">The managed thread identifier of the target UI thread.</param>
+    public WindowSynchronizationContext(int managedThreadId)
+    {
+        ManagedThreadId = managedThreadId;
+    }
+
+    /// <summary>
     /// Gets the managed thread id captured when this context instance was created.
     /// </summary>
-    public int ManagedThreadId { get; } = Environment.CurrentManagedThreadId;
+    public int ManagedThreadId { get; }
 
     /// <inheritdoc/>
-    public override SynchronizationContext CreateCopy() => new WindowSynchronizationContext();
+    public override SynchronizationContext CreateCopy() => new WindowSynchronizationContext(ManagedThreadId);
 
     /// <inheritdoc/>
-    public override void Send(SendOrPostCallback d, object? state) => GetWindow()?.RunTaskOnMainThread(() => { d(state); });
+    public override void Send(SendOrPostCallback d, object? state)
+    {
+        ExceptionExtensions.ThrowIfNull(d, nameof(d));
+        var task = GetWindow()?.RunTaskOnMainThread(() => d(state));
+        task?.GetAwaiter().GetResult();
+    }
 
     /// <inheritdoc/>
-    public override void Post(SendOrPostCallback d, object? state) => GetWindow()?.RunTaskOnMainThread(() => { d(state); }, true);
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        ExceptionExtensions.ThrowIfNull(d, nameof(d));
+        GetWindow()?.RunTaskOnMainThread(() => d(state), true);
+    }
 
     /// <summary>
     /// Installs a <see cref="WindowSynchronizationContext"/> as the current context for the calling thread,
     /// preserving the previous context for later restoration via <see cref="Uninstall"/>.
     /// </summary>
-    public static void Install()
+    public static void Install() => InstallCore();
+
+    private static bool InstallCore()
     {
         var current = Current;
         if (current is WindowSynchronizationContext)
-            return;
+            return false;
 
         var context = new WindowSynchronizationContext { _previous = current };
         SetSynchronizationContext(context);
+        return true;
     }
 
     /// <summary>
@@ -55,14 +84,17 @@ public class WindowSynchronizationContext : SynchronizationContext
     public static void WithContext(Action action)
     {
         ExceptionExtensions.ThrowIfNull(action, nameof(action));
+        var installed = InstallCore();
         try
         {
-            Install();
             action();
         }
         finally
         {
-            Uninstall();
+            if (installed)
+            {
+                Uninstall();
+            }
         }
     }
 
@@ -76,14 +108,17 @@ public class WindowSynchronizationContext : SynchronizationContext
     public static T WithContext<T>(Func<T> action)
     {
         ExceptionExtensions.ThrowIfNull(action, nameof(action));
+        var installed = InstallCore();
         try
         {
-            Install();
             return action();
         }
         finally
         {
-            Uninstall();
+            if (installed)
+            {
+                Uninstall();
+            }
         }
     }
 

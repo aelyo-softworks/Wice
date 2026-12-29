@@ -236,6 +236,23 @@ public partial class VisualsTree : Form
             _bounds.Remove();
         }
 
+        if (propertyGridVisual.SelectedObject is INotifyPropertyChanged npc)
+        {
+            npc.PropertyChanged -= OnVisualPropertyChanged;
+        }
+
+        foreach (var visual in _expanded)
+        {
+            visual.ChildAdded -= OnChildAdded;
+            visual.ChildRemoved -= OnChildRemoved;
+        }
+        _expanded.Clear();
+
+        foreach (var window in Application.AllWindows)
+        {
+            window.Resized -= OnWindowResized;
+        }
+
         Application.WindowAdded -= OnWindowAdded;
         Application.WindowRemoved -= OnWindowRemoved;
     }
@@ -295,14 +312,18 @@ public partial class VisualsTree : Form
 
         var visual = treeViewVisuals.GetSelectedTag<Visual>();
         propertyGridVisual.SelectedObject = visual;
+        if (visual == null)
+            return;
 
         var window = visual.Window;
         if (window != null)
         {
             if (window.IconHandle.Value != IntPtr.Zero)
             {
+                var oldIcon = _icon;
                 _icon = Icon.FromHandle(window.IconHandle);
                 Icon = _icon;
+                oldIcon?.Dispose();
             }
         }
 
@@ -618,7 +639,7 @@ public partial class VisualsTree : Form
             if (value is IDictionary<int, object> enumerable)
             {
                 var svc = (IWindowsFormsEditorService)provider.GetService(typeof(IWindowsFormsEditorService));
-                var form = new CollectionForm(enumerable.Select(kv => new ValueObject((IPropertyOwner)context.Instance, kv.Key)).Where(vo => vo.Property != null));
+                using var form = new CollectionForm(enumerable.Select(kv => new ValueObject((IPropertyOwner)context.Instance, kv.Key)).Where(vo => vo.Property != null));
                 svc.ShowDialog(form);
                 return value;
             }
@@ -707,7 +728,7 @@ public partial class VisualsTree : Form
             if (ReflectionTypeDescriptor.UnWrap(value) is IEnumerable enumerable)
             {
                 var svc = (IWindowsFormsEditorService)provider.GetService(typeof(IWindowsFormsEditorService));
-                var form = new CollectionForm(enumerable);
+                using var form = new CollectionForm(enumerable);
                 svc.ShowDialog(form);
                 return value;
             }

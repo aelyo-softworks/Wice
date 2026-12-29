@@ -187,7 +187,17 @@ public partial class CompositionVisualTree : IDisposable
 
         using var interop = window.Compositor.AsComObject<ICompositorDesktopInterop>()!;
         interop.Object.CreateDesktopWindowTarget(window.Handle, !window.UseTopCompositionVisualTree, out var target).ThrowOnError();
-        _compositionTarget = WinRT.MarshalInspectable<CompositionTarget>.FromAbi(target);
+        try
+        {
+            _compositionTarget = WinRT.MarshalInspectable<CompositionTarget>.FromAbi(target);
+        }
+        finally
+        {
+            if (target != 0)
+            {
+                Marshal.Release(target);
+            }
+        }
 
         _rootVisual = CreateRootVisual(window);
         _compositionTarget.Root = _rootVisual;
@@ -206,7 +216,7 @@ public partial class CompositionVisualTree : IDisposable
     /// <param name="rect">Optional. Defines the rectangular region of the surface to render to. If null, the entire surface is used.</param>
     public virtual void RenderD2DSurface(SpriteVisual visual, Action<RenderContext> action, SurfaceCreationOptions? creationOptions = null, RECT? rect = null)
     {
-        ExceptionExtensions.ThrowIfNull(action, nameof(visual));
+        ExceptionExtensions.ThrowIfNull(visual, nameof(visual));
         ExceptionExtensions.ThrowIfNull(action, nameof(action));
         var compositionDevice = _compositionDevice;
         CheckDisposed();

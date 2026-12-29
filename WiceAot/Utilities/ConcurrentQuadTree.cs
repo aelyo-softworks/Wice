@@ -66,9 +66,15 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
     /// <param name="writer">The text writer that receives the dump.</param>
     public virtual void Dump(TextWriter writer)
     {
-        foreach (var node in _root.AllNodes)
+        string[] lines;
+        lock (_lock)
         {
-            writer.WriteLine("N: " + node);
+            lines = [.. _root.AllNodes.Select(node => "N: " + node)];
+        }
+
+        foreach (var line in lines)
+        {
+            writer.WriteLine(line);
         }
     }
 
@@ -85,6 +91,9 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
 
         lock (_lock)
         {
+            if (_table.ContainsKey(node))
+                throw new ArgumentException("An item with the same key has already been added.", nameof(node));
+
             var parent = _root.Insert(node, bounds);
             _table.Add(node, parent);
         }

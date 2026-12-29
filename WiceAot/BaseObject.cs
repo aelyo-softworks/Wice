@@ -11,17 +11,34 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     public const string CategoryLive = "Live"; // some computed
 
     private static int _id;
-    private static readonly ConcurrentDictionary<int, BaseObject> _objectsById = new();
+    private static readonly ConcurrentDictionary<int, WeakReference<BaseObject>> _objectsById = new();
 
     /// <summary>
-    /// Retrieves an instance by its <see cref="Id"/> if it is still registered.
+    /// Retrieves an instance by its <see cref="Id"/> if it is still registered and alive.
     /// </summary>
     /// <param name="id">The unique identifier of the instance.</param>
-    /// <returns>The matching instance, or <see langword="null"/> if not found.</returns>
+    /// <returns>The matching instance, or <see langword="null"/> if not found or already collected.</returns>
     public static BaseObject? GetById(int id)
     {
-        _objectsById.TryGetValue(id, out var value);
-        return value;
+        if (_objectsById.TryGetValue(id, out var wr))
+        {
+            if (wr.TryGetTarget(out var value))
+                return value;
+
+            _objectsById.TryRemove(id, out _);
+        }
+        return null;
+    }
+
+    private static void PruneDeadObjects()
+    {
+        foreach (var kv in _objectsById)
+        {
+            if (!kv.Value.TryGetTarget(out _))
+            {
+                _objectsById.TryRemove(kv.Key, out _);
+            }
+        }
     }
 
 #if DEBUG
@@ -35,6 +52,7 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
         /// </summary>
         public static BaseObjectProperty InvalidateMarker { get; } = BaseObjectProperty.Add<VisualPropertyInvalidateModes>(typeof(Window), "Invalidate");
 
+        private const int _maxChanges = 10000;
         private static readonly ConcurrentList<Change> _changes = [];
 
         /// <summary>
@@ -46,6 +64,10 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
         /// <param name="value">The new value that was set.</param>
         public Change(Type type, int objectId, BaseObjectProperty property, object? value)
         {
+            if (_changes.Count >= _maxChanges)
+            {
+                _changes.Clear();
+            }
             Index = _changes.Count;
             Type = type;
             ObjectId = objectId;
@@ -114,7 +136,11 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
         _fullName = new Lazy<string?>(GetFullName, true);
         Values = new ConcurrentDictionary<int, object?>();
         Id = Interlocked.Increment(ref _id);
-        _objectsById.AddOrUpdate(Id, this, (k, o) => this);
+        _objectsById[Id] = new WeakReference<BaseObject>(this);
+        if ((Id & 0xFFF) == 0)
+        {
+            PruneDeadObjects();
+        }
     }
 
     /// <summary>Unique identifier for this instance within the current process.</summary>
@@ -353,6 +379,7 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
     protected virtual object? GetPropertyValue(BaseObjectProperty property)
     {
         ExceptionExtensions.ThrowIfNull(property, nameof(property));
+        property = BaseObjectProperty.GetFinal(GetType(), property);
         if (!TryGetPropertyValue(property, out var value))
             return property.DefaultValue;
 

@@ -43,6 +43,7 @@ public abstract class SingleShape : Shape, IDisposable
     /// <inheritdoc/>
     protected override void OnAttachedToComposition(object? sender, EventArgs e)
     {
+        _disposedValue = false;
         Geometry = CreateGeometry();
         if (Geometry == null)
             throw new InvalidOperationException();
@@ -77,7 +78,9 @@ public abstract class SingleShape : Shape, IDisposable
             if (disposing)
             {
                 Shape?.Dispose();
+                Shape = null;
                 Geometry?.Dispose();
+                Geometry = null;
             }
 
             _disposedValue = true;

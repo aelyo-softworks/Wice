@@ -170,15 +170,18 @@ public partial class SvgImage : RenderVisual, IDisposable
             }
         }
 
-        OnSvgDocumentCreated(this, new ValueEventArgs<IComObject<ID2D1SvgDocument>?>(svg));
-        if (svg == null)
-            return;
+        using (svg)
+        {
+            OnSvgDocumentCreated(this, new ValueEventArgs<IComObject<ID2D1SvgDocument>?>(svg));
+            if (svg == null)
+                return;
 
 #if NETFRAMEWORK
-        dc.DrawSvgDocument(svg.Object);
+            dc.DrawSvgDocument(svg.Object);
 #else
-        dc.DrawSvgDocument(svg);
+            dc.DrawSvgDocument(svg);
 #endif
+        }
     }
 
     /// <summary>

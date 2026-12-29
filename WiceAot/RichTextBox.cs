@@ -797,5 +797,5 @@ public partial class RichTextBox : RenderVisual, IDisposable
     /// <summary>
     /// Gets the default text services generator version, computed once lazily.
     /// </summary>
-    public static string DefaultTextServicesGeneratorVersion { get; } = _defaultTextServicesGeneratorVersion.Value;
+    public static string DefaultTextServicesGeneratorVersion => _defaultTextServicesGeneratorVersion.Value;
 }

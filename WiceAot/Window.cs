@@ -31,7 +31,8 @@ public partial class Window : Canvas, ITitleBarParent
     private D2D_RECT_F _lastClientRect;
     private readonly ConcurrentDictionary<MouseButton, Timer> _repeatTimes = [];
     private readonly ConcurrentList<Task> _tasks = [];
-    private readonly WNDPROC _windowProc;
+    private static readonly WNDPROC _windowProc = SafeWindowProc;
+    private D2D_RECT_F? _pendingCaretRect;
     private int _animating;
     private readonly Lazy<NativeWindow> _native;
     private int _renderQueued;
@@ -45,8 +46,8 @@ public partial class Window : Canvas, ITitleBarParent
     private WindowsFrameMode _frameMode;
     private RECT? _extendFrameIntoClientRect;
     private bool _compositorControllerAutoCommit;
-    private readonly Lazy<IComObject<ID3D11Device>> _d3D11Device;
-    private readonly Lazy<IComObject<ID2D1Device1>> _d2D1Device;
+    private Lazy<IComObject<ID3D11Device>> _d3D11Device;
+    private Lazy<IComObject<ID2D1Device1>> _d2D1Device;
     private readonly Lazy<CompositorController> _compositorController;
     private readonly Lazy<CompositionGraphicsDevice> _compositionDevice;
     private ConcurrentQuadTree<Visual>? _visualsTree;
@@ -201,11 +202,10 @@ public partial class Window : Canvas, ITitleBarParent
 
         _caret = new Lazy<Caret>(GetCaret, true);
         Window = this;
-        IsResizable = true;
+        _isResizable = true;
 
         _scheduler = new Scheduler(this);
         _compositorControllerAutoCommit = true;
-        _windowProc = SafeWindowProc;
         _native = new Lazy<NativeWindow>(GetNative);
         Theme = CreateTheme();
         _d3D11Device = new Lazy<IComObject<ID3D11Device>>(CreateD3D11Device);
@@ -570,13 +570,16 @@ public partial class Window : Canvas, ITitleBarParent
                 return;
 
             _isResizable = value;
-            if (_isResizable)
+            if (_native?.IsValueCreated == true || _style.HasValue)
             {
-                Style |= WINDOW_STYLE.WS_THICKFRAME;
-            }
-            else
-            {
-                Style &= ~WINDOW_STYLE.WS_THICKFRAME;
+                if (_isResizable)
+                {
+                    Style |= WINDOW_STYLE.WS_THICKFRAME;
+                }
+                else
+                {
+                    Style &= ~WINDOW_STYLE.WS_THICKFRAME;
+                }
             }
             OnPropertyChanged();
         }
@@ -845,7 +848,14 @@ public partial class Window : Canvas, ITitleBarParent
                 return _style.Value;
 
             if (WindowsFrameMode == WindowsFrameMode.Standard)
-                return WINDOW_STYLE.WS_OVERLAPPEDWINDOW | WINDOW_STYLE.WS_SYSMENU;
+            {
+                var style = WINDOW_STYLE.WS_OVERLAPPEDWINDOW | WINDOW_STYLE.WS_SYSMENU;
+                if (!IsResizable)
+                {
+                    style &= ~WINDOW_STYLE.WS_THICKFRAME;
+                }
+                return style;
+            }
 
             if (WindowsFrameMode == WindowsFrameMode.None)
             {
@@ -857,7 +867,12 @@ public partial class Window : Canvas, ITitleBarParent
                 return style;
             }
 
-            return WINDOW_STYLE.WS_POPUP | WINDOW_STYLE.WS_THICKFRAME | WINDOW_STYLE.WS_CAPTION | WINDOW_STYLE.WS_SYSMENU | WINDOW_STYLE.WS_MAXIMIZEBOX | WINDOW_STYLE.WS_MINIMIZEBOX;
+            var merged = WINDOW_STYLE.WS_POPUP | WINDOW_STYLE.WS_THICKFRAME | WINDOW_STYLE.WS_CAPTION | WINDOW_STYLE.WS_SYSMENU | WINDOW_STYLE.WS_MAXIMIZEBOX | WINDOW_STYLE.WS_MINIMIZEBOX;
+            if (!IsResizable)
+            {
+                merged &= ~WINDOW_STYLE.WS_THICKFRAME;
+            }
+            return merged;
         }
     }
 
@@ -1113,7 +1128,7 @@ public partial class Window : Canvas, ITitleBarParent
         if (obj != null)
         {
             obj.Object.EnableLeakTrackingForThread();
-            var dxgiQueue = obj.Cast<IDXGIInfoQueue>();
+            using var dxgiQueue = obj.Cast<IDXGIInfoQueue>();
             if (dxgiQueue != null)
             {
                 dxgiQueue.Object.SetBreakOnSeverity(WiceCommons.DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY.DXGI_INFO_QUEUE_MESSAGE_SEVERITY_ERROR, true).ThrowOnError();
@@ -1121,7 +1136,7 @@ public partial class Window : Canvas, ITitleBarParent
                 dxgiQueue.Object.SetBreakOnSeverity(WiceCommons.DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY.DXGI_INFO_QUEUE_MESSAGE_SEVERITY_WARNING, true).ThrowOnError();
             }
 
-            var d3dQueue = obj.Cast<ID3D11InfoQueue>();
+            using var d3dQueue = obj.Cast<ID3D11InfoQueue>();
             if (d3dQueue != null)
             {
                 d3dQueue.Object.SetBreakOnSeverity(D3D11_MESSAGE_SEVERITY.D3D11_MESSAGE_SEVERITY_ERROR, true).ThrowOnError();
@@ -1482,7 +1497,7 @@ public partial class Window : Canvas, ITitleBarParent
     {
         var wr = WindowRect;
         var cr = ClientRect;
-        Native.Resize(width - (wr.Width - cr.Width), height - (wr.Height - cr.Height));
+        Native.Resize(width + (wr.Width - cr.Width), height + (wr.Height - cr.Height));
     }
 
     private void ResizeClientToContent(int width, int height)
@@ -1540,7 +1555,7 @@ public partial class Window : Canvas, ITitleBarParent
     /// <returns><see langword="true"/> if the native resource was successfully destroyed; otherwise, <see langword="false"/>.</returns>
     public bool Destroy()
     {
-        _icon?.Dispose();
+        Interlocked.Exchange(ref _icon, null)?.Dispose();
         if (!_native.IsValueCreated)
             return false;
 
@@ -1586,7 +1601,7 @@ public partial class Window : Canvas, ITitleBarParent
         if (!startNew && IsRunningAsMainThread)
             return action();
 
-        return await Task.Factory.StartNew(action, default, options, _scheduler);
+        return await Task.Factory.StartNew(action, cancellationToken, options, _scheduler);
     }
 
     /// <summary>
@@ -1606,7 +1621,7 @@ public partial class Window : Canvas, ITitleBarParent
         if (!startNew && IsRunningAsMainThread)
             return action();
 
-        var task = Task.Factory.StartNew(action, default, options, _scheduler);
+        var task = Task.Factory.StartNew(action, cancellationToken, options, _scheduler);
         return task.Unwrap();
     }
 
@@ -1636,7 +1651,7 @@ public partial class Window : Canvas, ITitleBarParent
                 buttonsHeight++; // REVIEW: is this always 1?
 
                 var rc = WindowRect.ToD2D_RECT_F();
-                var path = Application.CurrentResourceManager.D2DFactory.CreatePathGeometry();
+                using var path = Application.CurrentResourceManager.D2DFactory.CreatePathGeometry();
 
                 using (var sink = path.Open())
                 {
@@ -1651,7 +1666,9 @@ public partial class Window : Canvas, ITitleBarParent
                 var key = "ClipFrame" + rc.ToString() + "\0" + buttonsWidth + "\0" + buttonsHeight;
                 var geoSource = new GeometrySource2D(key) { Geometry = path.Object };
                 var geo = Compositor!.CreatePathGeometry(new CompositionPath(geoSource));
-                CompositionVisual!.Clip = Compositor.CreateGeometricClip(geo);
+                var oldClip = CompositionVisual!.Clip;
+                CompositionVisual.Clip = Compositor.CreateGeometricClip(geo);
+                oldClip?.Dispose();
             }
         }
     }
@@ -1850,6 +1867,11 @@ public partial class Window : Canvas, ITitleBarParent
         {
             RunTaskOnMainThread(() => Invalidate(VisualPropertyInvalidateModes.Measure));
         }
+
+        if (_tasks.Count > 0)
+        {
+            native.PostMessage(WM_PROCESS_TASKS);
+        }
         return native;
     }
 
@@ -2000,20 +2022,25 @@ public partial class Window : Canvas, ITitleBarParent
 
     private static uint GetMaximumBitmapSize()
     {
-        var windows = Application.AllWindows;
-        if (windows.Count == 0)
+        var window = Application.Current?.Windows.FirstOrDefault() ?? Application.AllWindows.FirstOrDefault();
+        if (window == null)
         {
             // early call, use default (experience) value
             _maximumBitmapSize = new Lazy<uint>(GetMaximumBitmapSize, true);
             return 16384;
         }
 
-        var surface = windows[0].CompositionDevice.CreateDrawingSurface(new Size(1, 1), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
+        using var surface = window.CompositionDevice.CreateDrawingSurface(new Size(1, 1), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
         using var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>();
-        using var dc = interop.BeginDraw<ID2D1DeviceContext>();
-        var size = dc.Object.GetMaximumBitmapSize();
-        interop.EndDraw();
-        return size;
+        try
+        {
+            using var dc = interop.BeginDraw<ID2D1DeviceContext>();
+            return dc.Object.GetMaximumBitmapSize();
+        }
+        finally
+        {
+            interop.EndDraw();
+        }
     }
 
     /// <summary>
@@ -2068,7 +2095,6 @@ public partial class Window : Canvas, ITitleBarParent
         var d2d1 = _d2D1Device.Value;
 #if NETFRAMEWORK
         var hr = interop.Object.CreateGraphicsDevice(d2d1.Object, out var unk);
-        var dev = unk.WinRTCast<CompositionGraphicsDevice>();
         if (hr.Value < 0)
         {
             try
@@ -2079,13 +2105,29 @@ public partial class Window : Canvas, ITitleBarParent
             {
                 Application.AddError(e);
             }
+            return null!;
         }
-        return dev;
+
+        try
+        {
+            var dev = unk.WinRTCast<CompositionGraphicsDevice>();
+            if (dev != null)
+            {
+                dev.RenderingDeviceReplaced += OnRenderingDeviceReplaced;
+            }
+            return dev;
+        }
+        finally
+        {
+            if (unk != IntPtr.Zero)
+            {
+                Marshal.Release(unk);
+            }
+        }
 #else
         return ComObject.WithComInstance(d2d1.Object, devUnk =>
         {
             var hr = interop.Object.CreateGraphicsDevice(devUnk, out var unk);
-            var dev = WinRT.MarshalInterface<CompositionGraphicsDevice>.FromAbi(unk);
             if (hr.Value < 0)
             {
                 try
@@ -2096,10 +2138,63 @@ public partial class Window : Canvas, ITitleBarParent
                 {
                     Application.AddError(e);
                 }
+                return null!;
             }
-            return dev;
+
+            try
+            {
+                var dev = WinRT.MarshalInterface<CompositionGraphicsDevice>.FromAbi(unk);
+                dev.RenderingDeviceReplaced += OnRenderingDeviceReplaced;
+                return dev;
+            }
+            finally
+            {
+                if (unk != 0)
+                {
+                    Marshal.Release(unk);
+                }
+            }
         });
 #endif
+    }
+
+    /// <summary>
+    /// Handles GPU device-lost events by recreating Direct3D/Direct2D devices and rebinding the composition graphics device.
+    /// </summary>
+    /// <param name="sender">The composition graphics device whose rendering device was replaced.</param>
+    /// <param name="args">Event arguments.</param>
+    protected virtual void OnRenderingDeviceReplaced(CompositionGraphicsDevice sender, RenderingDeviceReplacedEventArgs args)
+    {
+        try
+        {
+            if (_d2D1Device.IsValueCreated)
+            {
+                _d2D1Device.Value.Dispose();
+            }
+
+            if (_d3D11Device.IsValueCreated)
+            {
+                _d3D11Device.Value.Dispose();
+            }
+
+            _d3D11Device = new Lazy<IComObject<ID3D11Device>>(CreateD3D11Device);
+            _d2D1Device = new Lazy<IComObject<ID2D1Device1>>(Create2D1Device);
+
+            var d2d1 = _d2D1Device.Value;
+            using var interop = sender.AsComObject<ICompositionGraphicsDeviceInterop>();
+#if NETFRAMEWORK
+            interop.Object.SetRenderingDevice(d2d1.Object).ThrowOnError();
+#else
+            ComObject.WithComInstance(d2d1.Object, devUnk => interop.Object.SetRenderingDevice(devUnk).ThrowOnError());
+#endif
+
+            UpdateFrameVisual();
+            Invalidate(VisualPropertyInvalidateModes.Measure);
+        }
+        catch (Exception ex)
+        {
+            Application.Trace("RenderingDeviceReplaced recovery failed: " + ex);
+        }
     }
 
     /// <inheritdoc/>
@@ -2147,7 +2242,17 @@ public partial class Window : Canvas, ITitleBarParent
 #else
         using var interop = controller.Compositor.AsComObject<ICompositorDesktopInterop>();
         interop.Object.CreateDesktopWindowTarget(Native.Handle, UseTopCompositionVisualTree, out var target).ThrowOnError();
-        _compositionTarget = WinRT.MarshalInspectable<CompositionTarget>.FromAbi(target);
+        try
+        {
+            _compositionTarget = WinRT.MarshalInspectable<CompositionTarget>.FromAbi(target);
+        }
+        finally
+        {
+            if (target != 0)
+            {
+                Marshal.Release(target);
+            }
+        }
         CompositionVisual = CreateWindowVisual(controller.Compositor);
         if (CompositionVisual == null)
             throw new InvalidOperationException();
@@ -2197,40 +2302,52 @@ public partial class Window : Canvas, ITitleBarParent
 
         if (sprite.Brush != null)
         {
-            if (sprite.Brush is CompositionSurfaceBrush sb)
+            var oldBrush = sprite.Brush;
+            sprite.Brush = null;
+            if (oldBrush is CompositionSurfaceBrush sb && sb.Surface is CompositionDrawingSurface ds)
             {
-                if (sb.Surface is CompositionDrawingSurface ds)
-                {
-                    ds.Dispose();
-                }
-                sb.Dispose();
+                ds.Dispose();
             }
-            sprite.Brush.Dispose();
+            oldBrush.Dispose();
         }
 
         var fs = FrameSize;
         var surface = CompositionDevice.CreateDrawingSurface(cs.ToSize(), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
-        var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>();
-        using (var dc = interop.BeginDraw())
+        using (var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>())
         {
-            var rc = cr.ToD2D_RECT_F();
-            RenderContext.WithRenderContext(dc, context =>
+            try
             {
-                // depending on context, this can be removed
-                dc.Clear(D3DCOLORVALUE.Transparent);
-
-                if (fs > 0)
+                using var dc = interop.BeginDraw();
+                var rc = cr.ToD2D_RECT_F();
+                RenderContext.WithRenderContext(dc, context =>
                 {
-                    dc.Object.DrawRectangle(rc, context.CreateSolidColorBrush(FrameColor).Object, fs * 2, null);
-                }
-            });
-            interop.EndDraw();
+                    // depending on context, this can be removed
+                    dc.Clear(D3DCOLORVALUE.Transparent);
+
+                    if (fs > 0)
+                    {
+                        using var frameBrush = context.CreateSolidColorBrush(FrameColor);
+                        if (frameBrush != null)
+                        {
+                            dc.Object.DrawRectangle(rc, frameBrush.Object, fs * 2, null);
+                        }
+                    }
+                });
+            }
+            finally
+            {
+                interop.EndDraw();
+            }
         }
 
         if (Compositor != null)
         {
             var brush = Compositor.CreateSurfaceBrush(surface);
             sprite.Brush = brush;
+        }
+        else
+        {
+            surface.Dispose();
         }
 
         if (fs > 0)
@@ -2272,14 +2389,21 @@ public partial class Window : Canvas, ITitleBarParent
         {
             if (Interlocked.Decrement(ref _invalidationsSuspended) == 0)
             {
+                bool hasPending;
                 lock (_lock)
                 {
                     foreach (var invalidation in _suspendedInvalidations)
                     {
-                        // override older ones with newer ones
-                        _invalidations[invalidation.Key] = invalidation.Value;
+                        _invalidations.AddOrUpdate(invalidation.Key, invalidation.Value, (k, existing) =>
+                            (int)invalidation.Value > (int)existing ? invalidation.Value : existing);
                     }
                     _suspendedInvalidations.Clear();
+                    hasPending = !_invalidations.IsEmpty;
+                }
+
+                if (hasPending)
+                {
+                    RequestRender();
                 }
             }
         }
@@ -2452,7 +2576,7 @@ public partial class Window : Canvas, ITitleBarParent
             case InvalidateMode.Arrange:
                 foreach (var child in visual.AllChildren)
                 {
-                    if (invalidations.TryGetValue(child, out var childMode) && (childMode == InvalidateMode.Render) || (childMode == InvalidateMode.Arrange))
+                    if (invalidations.TryGetValue(child, out var childMode) && (childMode == InvalidateMode.Render || childMode == InvalidateMode.Arrange))
                     {
                         invalidations.TryRemove(child, out _);
                     }
@@ -2477,7 +2601,7 @@ public partial class Window : Canvas, ITitleBarParent
         if (childVisual is FocusVisual || childVisual is Caret)
         {
             if (defaultModes.HasFlag(VisualPropertyInvalidateModes.Measure))
-                return defaultModes | VisualPropertyInvalidateModes.Arrange & ~VisualPropertyInvalidateModes.Measure;
+                return (defaultModes | VisualPropertyInvalidateModes.Arrange) & ~VisualPropertyInvalidateModes.Measure;
         }
 
         return base.GetInvalidateModes(childVisual, childMode, defaultModes, reason);
@@ -2711,10 +2835,16 @@ public partial class Window : Canvas, ITitleBarParent
 #endif
 
         if (Application.IsFatalErrorShowing)
+        {
+            Interlocked.Exchange(ref _renderQueued, 0);
             return;
+        }
 
         if (_invalidationsSuspended != 0)
+        {
+            Interlocked.Exchange(ref _renderQueued, 0);
             return;
+        }
 
         KeyValuePair<Visual, InvalidateMode>[] invalidations;
         lock (_lock)
@@ -2929,13 +3059,28 @@ public partial class Window : Canvas, ITitleBarParent
     /// </summary>
     protected virtual void DestroyCore()
     {
-        if (_native.IsValueCreated && _native.Value.IsDropTarget)
+        RemoveToolTip(EventArgs.Empty);
+
+        if (_mouseCaptorVisual?.Window == this)
         {
-            _native.Value.DragDrop -= OnNativeDragDrop;
-            _native.Value.DragDropGiveFeedback -= OnNativeDragDropGiveFeedback;
-            _native.Value.DragDropQueryContinue -= OnNativeDragDropQueryContinue;
-            _native.Value.DragDropTarget -= OnNativeDragDropTarget;
+            ReleaseMouseCapture();
         }
+
+        if (_native.IsValueCreated)
+        {
+            var native = _native.Value;
+            native.DragDropGiveFeedback -= OnNativeDragDropGiveFeedback;
+            native.DragDropQueryContinue -= OnNativeDragDropQueryContinue;
+            native.DragDropTarget -= OnNativeDragDropTarget;
+
+            if (native.IsDropTarget)
+            {
+                native.DragDrop -= OnNativeDragDrop;
+                native.IsDropTarget = false;
+            }
+        }
+
+        Interlocked.Exchange(ref _icon, null)?.Dispose();
 
         var children = (WindowBaseObjectCollection)Children;
         foreach (var child in children.ToArray())
@@ -2945,17 +3090,42 @@ public partial class Window : Canvas, ITitleBarParent
 
         Application.RemoveWindow(this, false);
         _compositionTarget?.Dispose();
+        _compositionTarget = null;
         FrameVisual?.Dispose();
         FrameVisual = null;
 
-        if (_compositorController.IsValueCreated)
-        {
-            _compositorController.Value.Dispose();
-        }
-
         if (_compositionDevice.IsValueCreated)
         {
-            _compositionDevice.Value.Dispose();
+            var device = _compositionDevice.Value;
+            if (device != null)
+            {
+                try
+                {
+                    device.RenderingDeviceReplaced -= OnRenderingDeviceReplaced;
+                }
+                catch (ObjectDisposedException)
+                {
+                    // already closed by compositor
+                }
+                device.SafeDispose();
+            }
+        }
+
+        if (_compositorController.IsValueCreated)
+        {
+            var controller = _compositorController.Value;
+            if (controller != null)
+            {
+                try
+                {
+                    controller.CommitNeeded -= OnCompositorControllerCommitNeeded;
+                }
+                catch (ObjectDisposedException)
+                {
+                    // already closed
+                }
+                controller.SafeDispose();
+            }
         }
 
         if (_d2D1Device.IsValueCreated)
@@ -2968,10 +3138,11 @@ public partial class Window : Canvas, ITitleBarParent
             _d3D11Device.Value.Dispose();
         }
 
-        _tooltipTimer?.SafeDispose();
+        Interlocked.Exchange(ref _tooltipTimer, null)?.SafeDispose();
 
         _repeatTimes.Dispose(false);
         _repeatTimes.Clear();
+        _tasks.Clear();
     }
 
     /// <summary>
@@ -3044,9 +3215,21 @@ public partial class Window : Canvas, ITitleBarParent
             title = Conversions.Decamelize(Assembly.GetEntryAssembly().GetTitle());
         }
 
-        var hwnd = WiceCommons.CreateWindowExW(FinalExtendedStyle, PWSTR.From(ClassName), PWSTR.From(title), FinalStyle, rc.left, rc.top, rc.Width, rc.Height, ParentHandle, HMENU.Null, HINSTANCE.Null, ptr);
+        HWND hwnd;
+        var className = ClassName;
+        unsafe
+        {
+            fixed (char* pClassName = className)
+            fixed (char* pTitle = title)
+            {
+                hwnd = WiceCommons.CreateWindowExW(FinalExtendedStyle, new PWSTR(pClassName), new PWSTR(pTitle), FinalStyle, rc.left, rc.top, rc.Width, rc.Height, ParentHandle, HMENU.Null, HINSTANCE.Null, ptr);
+            }
+        }
         if (hwnd.Value == 0)
+        {
+            handle.Free();
             throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
 
         var native = NativeWindow.FromHandle(hwnd)!;
         native.ManagedThreadId = Environment.CurrentManagedThreadId;
@@ -3444,8 +3627,12 @@ public partial class Window : Canvas, ITitleBarParent
     /// </summary>
     public void UpdateCursor()
     {
+        var native = NativeIfCreated;
+        if (native == null)
+            return;
+
         var cursorSet = false;
-        var pos = NativeWindow.GetCursorPosition();
+        var pos = native.GetClientCursorPosition();
         var rc = D2D_RECT_F.Sized(pos.x, pos.y, 1, 1);
         var ivisuals = GetIntersectingVisuals(rc);
         for (var i = 0; i < ivisuals.Count; i++)
@@ -4033,8 +4220,24 @@ public partial class Window : Canvas, ITitleBarParent
     internal void RemoveVisual(Visual visual)
     {
         _visualsTree?.Remove(visual);
+        _mousedEnteredVisuals.Remove(visual);
+        _ddEntered.Remove(visual);
 
-        if (visual.IsFocused)
+        if (_mouseCaptorVisual == visual)
+        {
+            ReleaseMouseCapture();
+        }
+
+        if (_oldFocusedVisual == visual)
+        {
+            _oldFocusedVisual = null;
+        }
+
+        if (_focusedVisual == visual)
+        {
+            FocusedVisual = null;
+        }
+        else if (visual.IsFocused)
         {
             if (_caret.IsValueCreated && _caret.Value != null)
             {
@@ -4161,13 +4364,28 @@ public partial class Window : Canvas, ITitleBarParent
     /// <remarks>This method must be called on the window's message thread. Failure to do so may result in
     /// undefined behavior.</remarks>
     /// <param name="rc">A <see cref="D2D_RECT_F"/> structure that defines the rectangular area where the caret should be positioned.</param>
-    public void SetCaretPosition(D2D_RECT_F rc) => Native.PostMessage(WM_SETCARETPOS, WPARAM.Null, new LPARAM { Value = GCHandle.ToIntPtr(GCHandle.Alloc(rc)) });
+    public void SetCaretPosition(D2D_RECT_F rc)
+    {
+        lock (_lock)
+        {
+            _pendingCaretRect = rc;
+        }
+        Native.PostMessage(WM_SETCARETPOS, WPARAM.Null, LPARAM.Null);
+    }
+
     private void SetCaretPosition(LPARAM lParam)
     {
-        var h = GCHandle.FromIntPtr(lParam.Value);
-        var rc = (D2D_RECT_F)h.Target!;
-        h.Free();
+        D2D_RECT_F? pending;
+        lock (_lock)
+        {
+            pending = _pendingCaretRect;
+            _pendingCaretRect = null;
+        }
 
+        if (!pending.HasValue)
+            return;
+
+        var rc = pending.Value;
         Native.CreateCaret((int)Math.Round(rc.Width), (int)Math.Round(rc.Height));
         NativeWindow.SetCaretPosition((int)Math.Round(rc.left), (int)Math.Round(rc.top));
     }
@@ -4257,7 +4475,7 @@ public partial class Window : Canvas, ITitleBarParent
                             keys |= POINTER_MOD.POINTER_MOD_CTRL;
                         }
 
-                        var e2 = new MouseButtonEventArgs(pt.x, pt.x, keys, (MouseButton)state!)
+                        var e2 = new MouseButtonEventArgs(pt.x, pt.y, keys, (MouseButton)state!)
                         {
                             RepeatDelay = e.RepeatDelay,
                             RepeatInterval = e.RepeatInterval,
@@ -4267,7 +4485,17 @@ public partial class Window : Canvas, ITitleBarParent
 
                         if (e2.RepeatInterval > 0)
                         {
-                            timer?.Change(e2.RepeatInterval, Timeout.Infinite);
+                            if (_repeatTimes.TryGetValue(e2.Button, out var current) && ReferenceEquals(current, timer))
+                            {
+                                try
+                                {
+                                    timer?.Change(e2.RepeatInterval, Timeout.Infinite);
+                                }
+                                catch (ObjectDisposedException)
+                                {
+                                    // timer was concurrently disposed
+                                }
+                            }
                         }
                         else
                         {
@@ -4345,7 +4573,8 @@ public partial class Window : Canvas, ITitleBarParent
             // note: you can be here just because the window as WS_VISIBLE and is created (even with WS_EX_NOACTIVATE)
             case MessageDecoder.WM_ACTIVATE:
                 const int WA_CLICKACTIVE = 2;
-                win?.OnWmActivate(hwnd, wParam.Value != 0, wParam.Value == WA_CLICKACTIVE, new HWND(lParam.Value));
+                var activateState = wParam.Value.LOWORD();
+                win?.OnWmActivate(hwnd, activateState != 0, activateState == WA_CLICKACTIVE, new HWND(lParam.Value));
                 break;
 
             case MessageDecoder.WM_NCCALCSIZE:
@@ -5105,6 +5334,19 @@ public partial class Window : Canvas, ITitleBarParent
 
                 win.OnWmDestroy();
                 break;
+
+            case MessageDecoder.WM_NCDESTROY:
+                var userData = NativeWindow.GetUserData(hwnd);
+                if (userData != 0)
+                {
+                    NativeWindow.SetUserData(hwnd, 0);
+                    var gcHandle = GCHandle.FromIntPtr(userData);
+                    if (gcHandle.IsAllocated)
+                    {
+                        gcHandle.Free();
+                    }
+                }
+                return NativeWindow.DefWindowProc(hwnd, msg, wParam, lParam);
 
             case MessageDecoder.WM_CLOSE:
                 if (win == null)

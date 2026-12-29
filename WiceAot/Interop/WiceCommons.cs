@@ -44,9 +44,23 @@ public static partial class WiceCommons
     public static bool HasNonWarpAdapter => DiagnosticsInformation.HasNonWarpAdapter;
     public static string? MsgToString(uint msg) => MessageDecoder.MsgToString((int)msg);
     public static Monitor? GetMonitorFromWindow(HWND hwnd, MONITOR_FROM_FLAGS dwFlags) => Monitor.FromWindow(hwnd, (MFW)dwFlags);
-    public static IComObject<T>? GetComObjectFromPointer<T>(nint ptr) => ComObject.From<T>(ptr);
+    public static IComObject<T>? GetComObjectFromPointer<T>(nint ptr)
+    {
+        if (ptr == 0)
+            return null;
+
+        try
+        {
+            return ComObject.From<T>(ptr);
+        }
+        finally
+        {
+            Marshal.Release(ptr);
+        }
+    }
+
     public static IComObject<T>? Cast<T>(this IComObject co) where T : class => co.AsComObject<T>();
-    public static IComObject<T>? AsComObject<T>(this object? winRTObject) => new ComObject<T>((T)winRTObject);
+    public static IComObject<T>? AsComObject<T>(this object? winRTObject) => winRTObject == null ? null : new ComObject<T>((T)winRTObject, dispose: false);
 
     public static int GetSystemMetrics(SYSTEM_METRICS_INDEX nIndex) => WindowsFunctions.GetSystemMetrics(nIndex);
     public static uint GetDoubleClickTime() => (uint)WindowsFunctions.GetDoubleClickTime();
@@ -179,6 +193,9 @@ public static partial class WiceCommons
 
     [DllImport("imm32")]
     public static extern BOOL ImmNotifyIME(HIMC hIMC, IME_NI action, IME_CPS index, uint value);
+
+    [DllImport("user32")]
+    public static extern BOOL WaitMessage();
 
     [DllImport("user32")]
     public static extern BOOL PeekMessageW(out MSG lpMsg, HWND hWnd, uint wMsgFilterMin, uint wMsgFilterMax, PEEK_MESSAGE_REMOVE_TYPE wRemoveMsg);
@@ -392,15 +409,29 @@ public static partial class WiceCommons
             return null;
 
         var ptr = WinRT.MarshalInspectable<object>.FromManaged(winRTObject);
-        var obj = ComObject.FromPointer<T>(ptr, flags);
-        if (obj == null)
-            throw new InvalidCastException($"Object of type '{winRTObject.GetType().FullName}' is not of type '{typeof(T).FullName}'.");
+        try
+        {
+            var obj = ComObject.FromPointer<T>(ptr, flags);
+            if (obj == null)
+                throw new InvalidCastException($"Object of type '{winRTObject.GetType().FullName}' is not of type '{typeof(T).FullName}'.");
 
-        return obj;
+            return obj;
+        }
+        finally
+        {
+            // ComObject.FromPointer releases ptr only when flags == CreateObjectFlags.UniqueInstance.
+            if (flags != CreateObjectFlags.UniqueInstance && ptr != 0)
+            {
+                Marshal.Release(ptr);
+            }
+        }
     }
 
     public static string DecodeMessage(this MSG msg) => MessageDecoder.Decode(msg);
     public static string DecodeMessage(HWND handle, uint msg, WPARAM wParam, LPARAM lParam, LRESULT? lResult = null) => MessageDecoder.Decode(handle, msg, wParam, lParam, lResult);
+
+    [LibraryImport("user32")]
+    public static partial BOOL WaitMessage();
 
     [LibraryImport("imm32")]
     public static partial HIMC ImmGetContext(HWND hWnd);

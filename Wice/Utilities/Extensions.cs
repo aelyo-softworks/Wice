@@ -28,7 +28,7 @@ public static class Extensions
 
     public static uint GetPointerId(this WPARAM wParam) => wParam.Value.LOWORD();
     public static POINTER_MESSAGE_FLAGS GetPointerFlags(this WPARAM wParam) => (POINTER_MESSAGE_FLAGS)wParam.Value.HIWORD();
-    public static int GetWheelDelta(this WPARAM wParam) => (int)wParam.Value.HIWORD();
+    public static int GetWheelDelta(this WPARAM wParam) => wParam.Value.SignedHIWORD();
 
     public static void SafeDispose(this IDisposable? disposable)
     {

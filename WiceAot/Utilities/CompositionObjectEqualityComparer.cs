@@ -49,10 +49,15 @@ public class CompositionObjectEqualityComparer : IEqualityComparer<CompositionOb
         if (x is CompositionColorBrush xb)
             return xb.Color.Equals(((CompositionColorBrush)y).Color);
 
-        // CompositionEffectBrush: compare by Comment (best available discriminator)
-        // there's no other way but use comment
+        // CompositionEffectBrush: compare by Comment when both have a non-empty discriminator
         if (x is CompositionEffectBrush xef)
-            return xef.Comment.EqualsIgnoreCase(((CompositionEffectBrush)y).Comment);
+        {
+            var yef = (CompositionEffectBrush)y;
+            if (string.IsNullOrEmpty(xef.Comment) || string.IsNullOrEmpty(yef.Comment))
+                return false;
+
+            return xef.Comment.EqualsIgnoreCase(yef.Comment);
+        }
 
         // CompositionLinearGradientBrush: compare geometry and gradient stops
         if (x is CompositionLinearGradientBrush xlb)
@@ -83,13 +88,13 @@ public class CompositionObjectEqualityComparer : IEqualityComparer<CompositionOb
                 xds.Offset.Equals(yds.Offset) && xds.Opacity == yds.Opacity && xds.SourcePolicy == yds.SourcePolicy;
         }
 
-        // Not yet supported type
-        throw new NotImplementedException();
+        // Unsupported subtype: fall back to reference inequality (x == y already checked above)
+        return false;
 
         // Helper: compare common CompositionGradientBrush state and color stops
         bool equalsGradientBrush(CompositionGradientBrush b1, CompositionGradientBrush b2) => b1.AnchorPoint.Equals(b2.AnchorPoint) &&
             b1.CenterPoint.Equals(b2.CenterPoint) && b1.ExtendMode == b2.ExtendMode && b1.InterpolationSpace == b2.InterpolationSpace &&
-            b1.MappingMode == b2.MappingMode && b1.Offset.Equals(b2.Offset) && b2.RotationAngle == b2.RotationAngle &&
+            b1.MappingMode == b2.MappingMode && b1.Offset.Equals(b2.Offset) && b1.RotationAngle == b2.RotationAngle &&
             b1.Scale.Equals(b2.Scale) && b1.TransformMatrix.Equals(b2.TransformMatrix) && equalsColorStops(b1.ColorStops, b2.ColorStops);
 
         // Helper: compare two gradient color stops

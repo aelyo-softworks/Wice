@@ -2148,9 +2148,17 @@ public partial class Visual : BaseObject
         try
         {
             visual.Parent?.Children.Remove(visual);
-            if (visual is ContainerVisual cv)
+            if (visual is ContainerVisual cv && cv.Children.Count > 0)
             {
+                var children = new Windows.UI.Composition.Visual[cv.Children.Count];
+                var i = 0;
                 foreach (var child in cv.Children)
+                {
+                    children[i++] = child;
+                }
+
+                cv.Children.RemoveAll();
+                foreach (var child in children)
                 {
                     RemoveCompositionVisual(child);
                 }
@@ -2176,29 +2184,9 @@ public partial class Visual : BaseObject
             OnDetachingFromComposition(this, EventArgs.Empty);
         }
 
-        Window = null;
-
-        var visual = CompositionVisual;
-        CompositionVisual = null;
-        if (includeComposition)
-        {
-            RemoveCompositionVisual(visual);
-        }
-
-        OnDetachedFromComposition(this, EventArgs.Empty);
-
-        // priority is local def first
-        var dispose = DisposeOnDetachFromComposition;
-        if (disposeOnDetachFromComposition == null)
-        {
-            dispose = disposeOnDetachFromComposition;
-        }
-
-        if (dispose == true && this is IDisposable disposable)
-        {
-            disposable.Dispose();
-        }
-
+        // Detach children before disposing the root CompositionVisual so descendant
+        // OnDetachingFromComposition handlers (e.g., closing dialogs or clearing children)
+        // never encounter already-disposed CompositionVisual instances.
         var disposeChildren = DisposeChidrenOnDetachFromComposition;
         if (disposeChildren == null)
         {
@@ -2212,9 +2200,32 @@ public partial class Visual : BaseObject
             }
         }
 
-        foreach (var child in Children)
+        foreach (var child in Children.ToArray())
         {
             child.RemoveFromComposition(false, disposeChildren);
+        }
+
+        Window = null;
+
+        var visual = CompositionVisual;
+        CompositionVisual = null;
+        if (includeComposition)
+        {
+            RemoveCompositionVisual(visual);
+        }
+
+        OnDetachedFromComposition(this, EventArgs.Empty);
+
+        // priority is local def first
+        var dispose = DisposeOnDetachFromComposition;
+        if (dispose == null)
+        {
+            dispose = disposeOnDetachFromComposition;
+        }
+
+        if (dispose == true && this is IDisposable disposable)
+        {
+            disposable.Dispose();
         }
     }
 

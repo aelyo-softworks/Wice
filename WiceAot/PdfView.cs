@@ -166,13 +166,27 @@ public partial class PdfView : RenderVisual, IDisposable
         return new D2D_SIZE_F(width, height);
     }
 
+    private int _loadGeneration;
+
     /// <summary>
     /// Handles changes to the source (file path/stream/password) by disposing current state and reloading.
     /// </summary>
     protected virtual void OnSourceChanged()
     {
         Dispose(true);
-        _ = LoadAsync();
+        _ = LoadSafeAsync();
+    }
+
+    private async Task LoadSafeAsync()
+    {
+        try
+        {
+            await LoadAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Application.Trace("PdfView load failed: " + ex);
+        }
     }
 
     /// <summary>
@@ -180,7 +194,7 @@ public partial class PdfView : RenderVisual, IDisposable
     /// </summary>
     /// <param name="newPage">The zero-based page index.</param>
     /// <returns>true to accept; false to veto.</returns>
-    protected virtual bool OnPageChanging(int newPage) => newPage >= 0 && newPage < PagesCount;
+    protected virtual bool OnPageChanging(int newPage) => newPage == 0 && PagesCount == 0 || (newPage >= 0 && newPage < PagesCount);
 
     /// <summary>
     /// Disposes the materialized <see cref="PdfPage"/> when the <see cref="CurrentPage"/> changes.
@@ -195,11 +209,13 @@ public partial class PdfView : RenderVisual, IDisposable
     /// </summary>
     protected async Task LoadAsync()
     {
+        var generation = Interlocked.Increment(ref _loadGeneration);
         Dispose();
         try
         {
             var password = Password;
             var path = SourceFilePath.Nullify();
+            PdfDocument? loadedDoc = null;
             if (path != null)
             {
                 if (!System.IO.Path.IsPathRooted(path))
@@ -208,44 +224,91 @@ public partial class PdfView : RenderVisual, IDisposable
                 }
 
                 var file = await StorageFile.GetFileFromPathAsync(path);
-                if (password != null)
-                {
-                    _pdfDocument = await PdfDocument.LoadFromFileAsync(file, password);
-                }
-                else
-                {
-                    _pdfDocument = await PdfDocument.LoadFromFileAsync(file);
-                }
-
-                OnDocumentLoaded(this, EventArgs.Empty);
-                Invalidate(VisualPropertyInvalidateModes.Measure);
-                return;
+                loadedDoc = password != null
+                    ? await PdfDocument.LoadFromFileAsync(file, password)
+                    : await PdfDocument.LoadFromFileAsync(file);
             }
-
-            var stream = SourceStream;
-            if (stream != null)
+            else
             {
-                if (password != null)
+                var stream = SourceStream;
+                if (stream != null)
                 {
-                    _pdfDocument = await PdfDocument.LoadFromStreamAsync(stream.AsRandomAccessStream(), password);
+                    using var ras = stream.AsRandomAccessStream();
+                    loadedDoc = password != null
+                        ? await PdfDocument.LoadFromStreamAsync(ras, password)
+                        : await PdfDocument.LoadFromStreamAsync(ras);
                 }
-                else
-                {
-                    _pdfDocument = await PdfDocument.LoadFromStreamAsync(stream.AsRandomAccessStream());
-                }
+            }
 
-                OnDocumentLoaded(this, EventArgs.Empty);
-                Invalidate(VisualPropertyInvalidateModes.Measure);
+            if (generation != Volatile.Read(ref _loadGeneration))
+                return;
+
+            PdfPage? preparedPage = null;
+            if (loadedDoc != null && loadedDoc.PageCount > 0)
+            {
+                preparedPage = loadedDoc.GetPage(0);
+                try
+                {
+                    await preparedPage.PreparePageAsync();
+                }
+                catch
+                {
+                    preparedPage.Dispose();
+                    throw;
+                }
+            }
+
+            if (generation != Volatile.Read(ref _loadGeneration))
+            {
+                preparedPage?.Dispose();
                 return;
             }
 
-            // raised even if no document is loaded
-            OnDocumentLoaded(this, EventArgs.Empty);
-            Invalidate(VisualPropertyInvalidateModes.Measure);
+            void completeOnMainThread()
+            {
+                if (generation != Volatile.Read(ref _loadGeneration))
+                {
+                    preparedPage?.Dispose();
+                    return;
+                }
+
+                _pdfDocument = loadedDoc;
+                if (preparedPage != null)
+                {
+                    Interlocked.Exchange(ref _pdfPage, preparedPage)?.Dispose();
+                    OnPageChanged(this, EventArgs.Empty);
+                }
+                OnDocumentLoaded(this, EventArgs.Empty);
+                Invalidate(VisualPropertyInvalidateModes.Measure);
+            }
+
+            var win = Window;
+            if (win != null && !win.IsRunningAsMainThread)
+            {
+                await win.RunTaskOnMainThread(completeOnMainThread);
+            }
+            else
+            {
+                completeOnMainThread();
+            }
         }
         catch (Exception ex)
         {
-            if (OnLoadError(ex))
+            if (generation != Volatile.Read(ref _loadGeneration))
+                return;
+
+            var rethrow = false;
+            var win = Window;
+            if (win != null && !win.IsRunningAsMainThread)
+            {
+                rethrow = await win.RunTaskOnMainThread(() => OnLoadError(ex));
+            }
+            else
+            {
+                rethrow = OnLoadError(ex);
+            }
+
+            if (rethrow)
                 throw;
         }
     }
@@ -296,13 +359,17 @@ public partial class PdfView : RenderVisual, IDisposable
         if (renderer != null && !renderer.IsDisposed)
             return renderer;
 
+#if NETFRAMEWORK
         var device = Window?.D3D11Device.As<IDXGIDevice>(false);
         if (device == null)
             return null;
 
-#if NETFRAMEWORK
         WiceCommons.PdfCreateRenderer(device, out var obj).ThrowOnError();
 #else
+        using var device = Window?.D3D11Device.As<IDXGIDevice>(false);
+        if (device == null)
+            return null;
+
         WiceCommons.PdfCreateRenderer(device.Object, out var obj).ThrowOnError();
 #endif
         _pdfRendererNative = new ComObject<IPdfRendererNative>(obj);
@@ -333,10 +400,10 @@ public partial class PdfView : RenderVisual, IDisposable
     /// <inheritdoc/>
     protected unsafe internal override void RenderCore(RenderContext context)
     {
-        if (LoadError != null)
-            throw LoadError;
-
         base.RenderCore(context);
+        if (LoadError != null)
+            return;
+
         var doc = _pdfDocument;
         if (doc == null)
             return;
@@ -349,32 +416,58 @@ public partial class PdfView : RenderVisual, IDisposable
         if (page == null)
             return;
 
+        var rc = GetDestinationRectangle();
+        if (rc.Width <= 0 || rc.Height <= 0)
+            return;
+
 #if NETFRAMEWORK
         var pageUnk = Marshal.GetIUnknownForObject(page);
 #else
         var pageUnk = ((WinRT.IWinRTObject)page).NativeObject.ThisPtr; // no AddRef needed
 #endif
 
-        var rc = GetDestinationRectangle();
-        var renderParams = new PDF_RENDER_PARAMS
+        try
         {
-            BackgroundColor = D3DCOLORVALUE.White,
+            var renderParams = new PDF_RENDER_PARAMS
+            {
+                BackgroundColor = D3DCOLORVALUE.White,
 #if NETFRAMEWORK
-            DestinationWidth = (int)rc.Width,
-            DestinationHeight = (int)rc.Height,
+                DestinationWidth = (int)rc.Width,
+                DestinationHeight = (int)rc.Height,
 #else
-            DestinationWidth = (uint)rc.Width,
-            DestinationHeight = (uint)rc.Height,
+                DestinationWidth = (uint)rc.Width,
+                DestinationHeight = (uint)rc.Height,
 #endif
-            IgnoreHighContrast = IgnoreHighContrast,
-        };
-        renderer.Object.RenderPageToDeviceContext(pageUnk, context.DeviceContext.Object, (nint)(&renderParams)).ThrowOnError();
+                IgnoreHighContrast = IgnoreHighContrast,
+            };
 
+            var hasOffset = rc.left != 0 || rc.top != 0;
+            var existingTransform = hasOffset ? context.DeviceContext.GetTransform() : default;
+            if (hasOffset)
+            {
+                context.DeviceContext.SetTransform(existingTransform * D2D_MATRIX_3X2_F.Translation(rc.left, rc.top));
+            }
+
+            try
+            {
+                renderer.Object.RenderPageToDeviceContext(pageUnk, context.DeviceContext.Object, (nint)(&renderParams)).ThrowOnError();
+            }
+            finally
+            {
+                if (hasOffset)
+                {
+                    context.DeviceContext.SetTransform(existingTransform);
+                }
+            }
+        }
+        finally
+        {
 #if NETFRAMEWORK
-        Marshal.Release(pageUnk);
+            Marshal.Release(pageUnk);
 #else
-        GC.KeepAlive(page);
+            GC.KeepAlive(page);
 #endif
+        }
     }
 
     /// <summary>

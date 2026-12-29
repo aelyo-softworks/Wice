@@ -170,8 +170,23 @@ public partial class FastTextBox : TextBox
     /// </summary>
     protected virtual void OnLoaded(object sender, LoadEventArgs e) => Loaded?.Invoke(this, e);
 
-    private void OnLoaded(LoadEventArgs e)
+    private void OnLoaded(TextContainer container, LoadEventArgs e)
     {
+        var win = Window;
+        if (win != null && !win.IsRunningAsMainThread)
+        {
+            win.RunTaskOnMainThread(() => OnLoadedOnMainThread(container, e));
+            return;
+        }
+
+        OnLoadedOnMainThread(container, e);
+    }
+
+    private void OnLoadedOnMainThread(TextContainer container, LoadEventArgs e)
+    {
+        if (!ReferenceEquals(_container, container))
+            return;
+
         IsReady = true;
         OnLoaded(this, e);
         Invalidate(VisualPropertyInvalidateModes.Measure);
@@ -183,6 +198,7 @@ public partial class FastTextBox : TextBox
         base.Dispose(disposing);
         if (disposing)
         {
+            _container.Cancel();
             Interlocked.Exchange(ref _layout, null)?.Dispose();
         }
     }
@@ -216,14 +232,18 @@ public partial class FastTextBox : TextBox
     {
         if (!HasFallback)
         {
-            var floatLine = Math.Max(0, -finalRect.top / _container.ParsedMetrics.height);
-            var line = floatLine.CeilingI();
-            if (line == _currentLineNumber)
-                return;
-
-            _currentLineNumber = line;
-            _layout?.Dispose();
-            _layout = null;
+            var lineHeight = _container.ParsedMetrics.height;
+            if (lineHeight > 0)
+            {
+                var floatLine = Math.Max(0, -finalRect.top / lineHeight);
+                var line = floatLine.CeilingI();
+                if (line != _currentLineNumber)
+                {
+                    _currentLineNumber = line;
+                    _layout?.Dispose();
+                    _layout = null;
+                }
+            }
         }
         base.ArrangeCore(finalRect);
     }
@@ -283,19 +303,18 @@ public partial class FastTextBox : TextBox
             return;
 
         IsReady = false;
-        Interlocked.Exchange(ref _container, new TextContainer(this, text));
+        _currentLineNumber = 0;
+        Interlocked.Exchange(ref _layout, null)?.Dispose();
+        var old = Interlocked.Exchange(ref _container, new TextContainer(this, text));
+        old.Cancel();
         Invalidate(VisualPropertyInvalidateModes.Measure);
     }
 
     /// <inheritdoc/>
     protected internal override void RenderCore(RenderContext context)
     {
-        var ready = IsReady;
-        if (!ready)
-        {
-            Invalidate(VisualPropertyInvalidateModes.Render);
+        if (!IsReady)
             return;
-        }
 
         base.RenderCore(context);
     }
@@ -307,6 +326,7 @@ public partial class FastTextBox : TextBox
         private D2D_SIZE_F _parsedConstraint;
         private D2D_SIZE_F _parsedSize;
         private readonly Lock _lock = new();
+        private readonly CancellationTokenSource _cts = new();
         private bool _wasParsingDeffered;
 
         public FastTextBox Visual = visual;
@@ -315,6 +335,17 @@ public partial class FastTextBox : TextBox
         public Task? LoadingLines;
         public D2D_SIZE_F ParsedMetrics;
         public DWRITE_WORD_WRAPPING ParsedWrapping;
+
+        public void Cancel()
+        {
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         private D2D_SIZE_F ComputeMetrics()
         {
@@ -400,38 +431,134 @@ public partial class FastTextBox : TextBox
                     _wasParsingDeffered = LoadingLines == null && lines.Count == Visual.DeferredParsingLineCountThreshold;
                     if (_wasParsingDeffered)
                     {
-                        var start = i;
+                        var start = i + 1;
                         e.LoadedLines = lines.Count;
                         Visual.OnLoading(Visual, e);
                         Visual.LoadingWasCancelled = e.Cancel;
                         if (!Visual.LoadingWasCancelled)
                         {
+                            var bgLines = new List<Line>(lines);
+                            var bgPosition = position;
+                            var bgLength = length;
+                            var bgMaxChars = maxCharactersPerLine;
+                            var bgBatchSize = 0;
+                            var bgLastWordPos = lastWordPosition;
+                            var bgInSep = inSeparator;
+                            var token = _cts.Token;
+                            var metrics = ParsedMetrics;
                             LoadingLines = Task.Run(() =>
                             {
-                                for (var i2 = start; i2 < text.Length; i2++)
+                                try
                                 {
-                                    loadCharacter(ref i2);
-                                    if (Visual.LoadingWasCancelled)
-                                        break;
-                                }
+                                    for (var i2 = start; i2 < text.Length && !token.IsCancellationRequested; i2++)
+                                    {
+                                        var c2 = text[i2];
+                                        var n2 = i2 + 1 < text.Length ? text[i2 + 1] : NotUnicode;
+                                        if (c2 == '\n' || (c2 == '\r' && n2 == '\n'))
+                                        {
+                                            var line2 = new Line(bgPosition, bgLength);
+                                            if (bgLength > bgMaxChars)
+                                            {
+                                                bgMaxChars = bgLength;
+                                            }
+                                            bgLines.Add(line2);
+                                            bgLength = 0;
+                                            if (c2 == '\r')
+                                            {
+                                                i2++;
+                                            }
+                                            bgPosition = i2 + 1;
 
-                                if (length > 0 && !Visual.LoadingWasCancelled)
+                                            bgBatchSize++;
+                                            if (e.NextEventBatchSize == bgBatchSize)
+                                            {
+                                                bgBatchSize = 0;
+                                                e.LoadedLines = bgLines.Count;
+                                                Visual.OnLoading(Visual, e);
+                                                if (e.Cancel)
+                                                {
+                                                    Visual.LoadingWasCancelled = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        else
+                                        {
+                                            bgLength++;
+                                            if (wrapping == DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP)
+                                                continue;
+
+                                            if (wrapping == DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_CHARACTER)
+                                            {
+                                                if (metrics.width * bgLength > constraint.width)
+                                                {
+                                                    var line2 = new Line(bgPosition, bgLength - 1);
+                                                    if (bgLength - 1 > bgMaxChars)
+                                                    {
+                                                        bgMaxChars = bgLength - 1;
+                                                    }
+                                                    bgLines.Add(line2);
+                                                    bgLength = 1;
+                                                    bgPosition = i2;
+                                                }
+                                                continue;
+                                            }
+
+                                            var uc2 = char.GetUnicodeCategory(c2);
+                                            var isSep2 = uc2 == UnicodeCategory.SpaceSeparator || uc2 == UnicodeCategory.LineSeparator || uc2 == UnicodeCategory.ParagraphSeparator;
+                                            if (isSep2)
+                                            {
+                                                if (metrics.width * bgLength > constraint.width && bgLastWordPos > bgPosition)
+                                                {
+                                                    var lineLen = bgLastWordPos - bgPosition;
+                                                    var line2 = new Line(bgPosition, lineLen);
+                                                    if (lineLen > bgMaxChars)
+                                                    {
+                                                        bgMaxChars = lineLen;
+                                                    }
+                                                    bgLines.Add(line2);
+                                                    bgPosition = bgLastWordPos;
+                                                    bgLength = i2 - bgLastWordPos + 1;
+                                                }
+                                                bgInSep = true;
+                                            }
+                                            else
+                                            {
+                                                if (bgInSep)
+                                                {
+                                                    bgLastWordPos = i2;
+                                                }
+                                                bgInSep = false;
+                                            }
+                                        }
+                                    }
+
+                                    if (bgLength > 0 && !Visual.LoadingWasCancelled && !token.IsCancellationRequested)
+                                    {
+                                        bgLines.Add(new Line(bgPosition, bgLength));
+                                    }
+
+                                    if (!token.IsCancellationRequested)
+                                    {
+                                        Line[] finalLines;
+                                        lock (_lock)
+                                        {
+                                            finalLines = [.. bgLines];
+                                            Lines = finalLines;
+                                            _parsedConstraint = constraint;
+                                            ParsedWrapping = wrapping;
+                                            _parsedSize = new D2D_SIZE_F(bgMaxChars * metrics.width, finalLines.Length * metrics.height);
+                                        }
+
+                                        e.LoadedLines = finalLines.Length;
+                                        Visual.OnLoaded(this, e);
+                                    }
+                                }
+                                finally
                                 {
-                                    var line2 = new Line(position, length);
-                                    lock (_lock) lines.Add(line2);
+                                    LoadingLines = null;
                                 }
-
-                                lock (_lock) Lines = [.. lines];
-
-                                _parsedConstraint = constraint;
-                                ParsedWrapping = wrapping;
-                                _parsedSize = new D2D_SIZE_F(maxCharactersPerLine * ParsedMetrics.width, Lines.Length * ParsedMetrics.height);
-
-                                e.LoadedLines = lines.Count;
-
-                                Visual.OnLoaded(e);
-                                LoadingLines = null;
-                            });
+                            }, token);
                         }
                         return false;
                     }
@@ -516,9 +643,9 @@ public partial class FastTextBox : TextBox
                 _parsedSize = new D2D_SIZE_F(maxCharactersPerLine * ParsedMetrics.width, Lines.Length * ParsedMetrics.height);
             }
 
-            if (!_wasParsingDeffered)
+            if (!_wasParsingDeffered || Visual.LoadingWasCancelled)
             {
-                Visual.OnLoaded(e);
+                Visual.OnLoaded(this, e);
             }
             return _parsedSize;
         }

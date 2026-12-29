@@ -206,7 +206,7 @@ public partial class PropertyGridSource<[DynamicallyAccessedMembers(DynamicallyA
         var list = new List<PropertyInfo>(Value.GetType().GetProperties(flags | BindingFlags.DeclaredOnly));
         foreach (var info in type.GetProperties(flags))
 #else
-        var properties = typeof(T).GetProperties(flags);
+        var properties = typeof(T).GetProperties(flags).Where(p => p.CanRead && p.GetIndexParameters().Length == 0).ToArray();
         var list = new List<PropertyInfo>(properties.Where(p => p.DeclaringType == typeof(T)));
         foreach (var info in properties)
 #endif

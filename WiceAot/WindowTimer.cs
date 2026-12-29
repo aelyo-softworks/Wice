@@ -7,9 +7,10 @@ public partial class WindowTimer : IDisposable
 {
     private Timer? _timer;
     private readonly Action? _action;
+    private volatile bool _disposed;
 
     /// <summary>
-    /// Occurs after the timer fires and the optional <see cref="_action"/> has been queued to the UI thread.
+    /// Occurs after the timer fires and the optional <see cref="_action"/> has been executed on the UI thread.
     /// </summary>
     public event EventHandler? Tick;
 
@@ -51,18 +52,37 @@ public partial class WindowTimer : IDisposable
     /// The time interval between ticks, in milliseconds.
     /// Use <see cref="Timeout.Infinite"/> to disable periodic signaling.
     /// </param>
-    public virtual void Change(int dueTime, int period = Timeout.Infinite) => _timer?.Change(dueTime, period);
+    public virtual void Change(int dueTime, int period = Timeout.Infinite)
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _timer?.Change(dueTime, period);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Timer was concurrently disposed.
+        }
+    }
 
     /// <summary>
     /// Called when the underlying timer fires.
     /// </summary>
     protected virtual void DoTick()
     {
-        if (_action != null)
+        if (_disposed)
+            return;
+
+        Window.RunTaskOnMainThread(() =>
         {
-            Window.RunTaskOnMainThread(_action);
-        }
-        OnTick(this, EventArgs.Empty);
+            if (_disposed)
+                return;
+
+            _action?.Invoke();
+            OnTick(this, EventArgs.Empty);
+        });
     }
 
     /// <summary>
@@ -85,6 +105,7 @@ public partial class WindowTimer : IDisposable
     {
         if (disposing)
         {
+            _disposed = true;
             Interlocked.Exchange(ref _timer, null)?.SafeDispose();
         }
     }

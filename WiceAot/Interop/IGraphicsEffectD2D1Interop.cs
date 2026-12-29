@@ -133,7 +133,7 @@ namespace Windows.Graphics.Effects
                     }
 
                     var hr = ComWrappersSupport.FindObject<IGraphicsEffectD2D1Interop>(thisPtr).GetPropertyCount(out var v);
-                    if (hr >= 0)
+                    if (hr >= 0 && value != null)
                     {
                         *value = v;
                     }
@@ -157,7 +157,7 @@ namespace Windows.Graphics.Effects
                     }
 
                     var hr = ComWrappersSupport.FindObject<IGraphicsEffectD2D1Interop>(thisPtr).GetProperty(index, out var v);
-                    if (hr >= 0)
+                    if (hr >= 0 && value != null)
                     {
                         *value = v;
                     }
@@ -181,7 +181,7 @@ namespace Windows.Graphics.Effects
                     }
 
                     var hr = ComWrappersSupport.FindObject<IGraphicsEffectD2D1Interop>(thisPtr).GetSource(index, out var v);
-                    if (hr >= 0)
+                    if (hr >= 0 && value != null)
                     {
                         var unk = MarshalInspectable<IGraphicsEffectSource>.FromManaged(v!);
                         *value = unk;
@@ -206,7 +206,7 @@ namespace Windows.Graphics.Effects
                     }
 
                     var hr = ComWrappersSupport.FindObject<IGraphicsEffectD2D1Interop>(thisPtr).GetSourceCount(out var v);
-                    if (hr >= 0)
+                    if (hr >= 0 && value != null)
                     {
                         *value = v;
                     }

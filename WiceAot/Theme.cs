@@ -580,13 +580,10 @@ public class Theme
         FocusOffset = UIExtensions.DpiScale(FocusOffset, oldDpi, newDpi);
         BoxSize = UIExtensions.DpiScale(BoxSize, oldDpi, newDpi);
         BorderSize = UIExtensions.DpiScale(BorderSize, oldDpi, newDpi);
-        ToggleBorderRatio = UIExtensions.DpiScale(ToggleBorderRatio, oldDpi, newDpi);
-        ToggleRadiusRatio = UIExtensions.DpiScale(ToggleRadiusRatio, oldDpi, newDpi);
         ButtonMargin = UIExtensions.DpiScale(ButtonMargin, oldDpi, newDpi);
         ButtonMinWidth = UIExtensions.DpiScale(ButtonMinWidth, oldDpi, newDpi);
         DialogBoxButtonFontSize = UIExtensions.DpiScale(DialogBoxButtonFontSize, oldDpi, newDpi);
         RoundedButtonCornerRadius = UIExtensions.DpiScale(RoundedButtonCornerRadius, oldDpi, newDpi);
-        HeaderSelectionWidth = UIExtensions.DpiScale(HeaderSelectionWidth, oldDpi, newDpi);
         HeaderCloseButtonMargin = UIExtensions.DpiScaleThickness(HeaderCloseButtonMargin, oldDpi, newDpi);
         HeaderPanelMargin = UIExtensions.DpiScaleThickness(HeaderPanelMargin, oldDpi, newDpi);
         TitleBarFontSize = UIExtensions.DpiScale(TitleBarFontSize, oldDpi, newDpi);

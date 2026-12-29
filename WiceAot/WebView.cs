@@ -19,7 +19,7 @@ public partial class WebView : Border, IDisposable
     /// <summary>
     /// Identifies the <see cref="SourceString"/> property. Setting this triggers a render invalidation and navigation.
     /// </summary>
-    public static VisualProperty SourceStringProperty { get; } = VisualProperty.Add<string>(typeof(WebView), nameof(SourceString), VisualPropertyInvalidateModes.Render, convert: ValidateNonNullString);
+    public static VisualProperty SourceStringProperty { get; } = VisualProperty.Add<string>(typeof(WebView), nameof(SourceString), VisualPropertyInvalidateModes.Render, convert: ValidateNonNullString, changed: OnSourceChanged);
 
     private static void OnSourceChanged(BaseObject obj, object? newValue, object? oldValue) => ((WebView)obj).OnSourceChanged();
 
@@ -66,6 +66,7 @@ public partial class WebView : Border, IDisposable
     private CoreWebView2Events? _webView2Events;
 
     private bool _disposedValue;
+    private bool _sharedCountIncremented;
     private string? _browserExecutableFolder;
     private string? _userDataFolder;
     private ICoreWebView2EnvironmentOptions? _options;
@@ -190,7 +191,22 @@ public partial class WebView : Border, IDisposable
     /// <summary>
     /// Called when either <see cref="SourceUri"/> or <see cref="SourceString"/> changes; initiates navigation.
     /// </summary>
-    protected virtual void OnSourceChanged() => _ = Navigate();
+    protected virtual void OnSourceChanged() => _ = NavigateSafeAsync();
+
+    private async Task NavigateSafeAsync()
+    {
+        try
+        {
+            if (_disposedValue)
+                return;
+
+            await Navigate();
+        }
+        catch (Exception ex)
+        {
+            Application.Trace("WebView navigation failed: " + ex);
+        }
+    }
 
     /// <inheritdoc/>
     protected override ContainerVisual? CreateCompositionVisual() => Compositor!.CreateContainerVisual();
@@ -337,8 +353,11 @@ public partial class WebView : Border, IDisposable
         if (controller == null || controller.IsDisposed)
             return;
 
-        Window.ReleaseMouseCapture();
-        _captureButton = null;
+        if (_captureButton == e.Button)
+        {
+            Window.ReleaseMouseCapture();
+            _captureButton = null;
+        }
         COREWEBVIEW2_MOUSE_EVENT_KIND kind;
         var mouseData = 0u;
         switch (e.Button)
@@ -564,34 +583,60 @@ public partial class WebView : Border, IDisposable
     /// <summary>
     /// Ensures the WebView2 environment is initialized (shared or per-instance).
     /// </summary>
-    /// <returns>The environment, or null if initialization failed.</returns>
+    /// <returns>The environment if already available, or null if initialization is pending or failed.</returns>
     public virtual IComObject<ICoreWebView2Environment3>? EnsureWebView2EnvironmentLoaded()
     {
         CheckDisposed();
         if (_webViewInfo != null && _webViewInfo.Initialized)
             return _webViewInfo.Environment;
 
+        var task = EnsureWebView2EnvironmentLoadedAsync();
+        return task.IsCompletedSuccessfully ? task.Result : _webViewInfo?.Environment;
+    }
+
+    /// <summary>
+    /// Asynchronously ensures the WebView2 environment is initialized (shared or per-instance).
+    /// </summary>
+    /// <returns>A task producing the environment, or null if initialization failed.</returns>
+    public virtual async Task<IComObject<ICoreWebView2Environment3>?> EnsureWebView2EnvironmentLoadedAsync()
+    {
+        CheckDisposed();
+        if (_webViewInfo != null && _webViewInfo.Initialized && _webViewInfo.Environment != null && !_webViewInfo.Environment.IsDisposed)
+            return _webViewInfo.Environment;
+
         Application.Current?.CheckRunningAsMainThread();
         if (UseSharedEnvironment)
         {
-            WebViewInfo.Shared.EnsureEnvironment(BrowserExecutableFolder, UserDataFolder, Options);
-            _webViewInfo = WebViewInfo.Shared;
-            Interlocked.Increment(ref WebViewInfo.SharedCount);
-            _browserExecutableFolder = WebViewInfo.Shared.BrowserExecutableFolder;
-            _userDataFolder = WebViewInfo.Shared.UserDataFolder;
-            _options = WebViewInfo.Shared.Options;
+            if (_webViewInfo == null)
+            {
+                _webViewInfo = WebViewInfo.Shared;
+            }
+
+            if (!_sharedCountIncremented)
+            {
+                Interlocked.Increment(ref WebViewInfo.SharedCount);
+                _sharedCountIncremented = true;
+            }
+
+            await _webViewInfo.EnsureEnvironmentAsync(BrowserExecutableFolder, UserDataFolder, Options);
+            _browserExecutableFolder = _webViewInfo.BrowserExecutableFolder;
+            _userDataFolder = _webViewInfo.UserDataFolder;
+            _options = _webViewInfo.Options;
         }
         else
         {
-            _webViewInfo = new WebViewInfo();
-            _webViewInfo.EnsureEnvironment(BrowserExecutableFolder, UserDataFolder, Options);
+            _webViewInfo ??= new WebViewInfo();
+            await _webViewInfo.EnsureEnvironmentAsync(BrowserExecutableFolder, UserDataFolder, Options);
         }
+
+        if (_disposedValue)
+            return null;
 
         var environment = _webViewInfo.Environment;
         if (environment != null && !environment.IsDisposed)
             return environment;
 
-        if (_webViewInfo.WebViewInitializationResult?.IsError == true)
+        if (_webViewInfo.WebViewInitializationResult?.IsError == true || !string.IsNullOrEmpty(_webViewInfo.ErrorMessage))
         {
             if (Child == null)
             {
@@ -622,8 +667,21 @@ public partial class WebView : Border, IDisposable
 
     private async Task NavigateFirstTime()
     {
-        await EnsureWebView2Loaded();
-        await Navigate();
+        try
+        {
+            if (_disposedValue)
+                return;
+
+            await EnsureWebView2Loaded();
+            if (_disposedValue)
+                return;
+
+            await Navigate();
+        }
+        catch (Exception ex)
+        {
+            Application.Trace("WebView initial navigation failed: " + ex);
+        }
     }
 
     /// <summary>
@@ -638,73 +696,100 @@ public partial class WebView : Border, IDisposable
         if (webView2 != null && !webView2.IsDisposed)
             return Task.FromResult<IComObject<ICoreWebView2>?>(webView2);
 
-        var environment = EnsureWebView2EnvironmentLoaded();
-        if (environment == null || environment.IsDisposed)
-            return Task.FromResult<IComObject<ICoreWebView2>?>(null);
-
-        var window = Window;
-        if (window == null)
-            return Task.FromResult<IComObject<ICoreWebView2>?>(null);
-
         if (_loadingWebView2 != null)
             return _loadingWebView2; // already loading, return the same task
 
-        var tcs = new TaskCompletionSource<IComObject<ICoreWebView2>?>();
-        _loadingWebView2 = tcs.Task;
-        var hr = environment.Object.CreateCoreWebView2CompositionController(window.Handle, new CoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler((result, controller) =>
+        var loadTask = LoadWebView2CoreAsync();
+        _loadingWebView2 = loadTask;
+        return loadTask;
+    }
+
+    private async Task<IComObject<ICoreWebView2>?> LoadWebView2CoreAsync()
+    {
+        try
         {
-            if (result.IsError)
-            {
-                Application.Trace($"WebView controller cannot be initialized: {result}.");
-                tcs.SetException(new WiceException("0036: WebView controller cannot be initialized.", Marshal.GetExceptionForHR(result)!));
-                return;
-            }
+            var environment = await EnsureWebView2EnvironmentLoadedAsync();
+            if (_disposedValue || environment == null || environment.IsDisposed)
+                return null;
 
-            try
+            var window = Window;
+            if (window == null)
+                return null;
+
+            var tcs = new TaskCompletionSource<IComObject<ICoreWebView2>?>();
+            var hr = environment.Object.CreateCoreWebView2CompositionController(window.Handle, new CoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler((result, controller) =>
             {
-                _controller = new ComObject<ICoreWebView2CompositionController>(controller);
-                _controllerEvents = new CoreWebView2CompositionControllerEvents(_controller);
-                _controllerEvents.CursorChanged += (sender, args) =>
+                if (_disposedValue)
                 {
-                    if (sender is ICoreWebView2CompositionController c)
+                    if (controller is ICoreWebView2Controller disposedCtrl)
                     {
-                        Cursor = new Cursor(c.Cursor.Value);
+                        disposedCtrl.Close();
                     }
-                };
-
-                _controller.RootVisualTarget = CompositionVisual;
-                OnWebViewControllerSetup(this, _controller.Object);
-
-                var ctrl = (ICoreWebView2Controller)_controller.Object;
-                var ar = AbsoluteRenderRect;
-                if (ar.IsValid)
-                {
-                    ctrl.Bounds = ar;
+                    if (controller != null)
+                    {
+                        using var temp = new ComObject<ICoreWebView2CompositionController>(controller);
+                    }
+                    tcs.TrySetResult(null);
+                    return;
                 }
 
-                _webView2 = ctrl.CoreWebView2 ?? throw new WiceException("0036: WebView controller cannot be initialized.");
-                _webView2Events = new CoreWebView2Events(_webView2);
-                _webView2Events.FrameNavigationCompleted += (sender, args) => OnFrameNavigationCompleted(this, args);
-                _webView2Events.NavigationCompleted += (sender, args) => OnNavigationCompleted(this, args);
-                _webView2Events.DocumentTitleChanged += (sender, args) => OnDocumentTitleChanged(this, (sender as ICoreWebView2)?.DocumentTitle);
-                _webView2Events.NewWindowRequested += (sender, args) => OnNewWindowRequested(this, args);
+                if (result.IsError)
+                {
+                    Application.Trace($"WebView controller cannot be initialized: {result}.");
+                    tcs.TrySetException(new WiceException("0036: WebView controller cannot be initialized.", Marshal.GetExceptionForHR(result)!));
+                    return;
+                }
 
-                OnWebViewSetup(this, _webView2.Object);
-                tcs.SetResult(_webView2);
-                _loadingWebView2 = null;
-            }
-            catch (Exception ex)
+                try
+                {
+                    _controller = new ComObject<ICoreWebView2CompositionController>(controller);
+                    _controllerEvents = new CoreWebView2CompositionControllerEvents(_controller);
+                    _controllerEvents.CursorChanged += (sender, args) =>
+                    {
+                        if (sender is ICoreWebView2CompositionController c)
+                        {
+                            Cursor = new Cursor(c.Cursor.Value);
+                        }
+                    };
+
+                    _controller.RootVisualTarget = CompositionVisual;
+                    OnWebViewControllerSetup(this, _controller.Object);
+
+                    var ctrl = (ICoreWebView2Controller)_controller.Object;
+                    var ar = AbsoluteRenderRect;
+                    if (ar.IsValid)
+                    {
+                        ctrl.Bounds = ar;
+                    }
+
+                    _webView2 = ctrl.CoreWebView2 ?? throw new WiceException("0036: WebView controller cannot be initialized.");
+                    _webView2Events = new CoreWebView2Events(_webView2);
+                    _webView2Events.FrameNavigationCompleted += (sender, args) => OnFrameNavigationCompleted(this, args);
+                    _webView2Events.NavigationCompleted += (sender, args) => OnNavigationCompleted(this, args);
+                    _webView2Events.DocumentTitleChanged += (sender, args) => OnDocumentTitleChanged(this, (sender as ICoreWebView2)?.DocumentTitle);
+                    _webView2Events.NewWindowRequested += (sender, args) => OnNewWindowRequested(this, args);
+
+                    OnWebViewSetup(this, _webView2.Object);
+                    tcs.TrySetResult(_webView2);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }));
+
+            if (hr.IsError)
             {
-                tcs.SetException(ex);
+                Application.Trace($"WebView controller cannot be created: {hr}.");
+                throw new WiceException("0033: WebView controller cannot be created.", Marshal.GetExceptionForHR(hr)!);
             }
-        }));
 
-        if (hr.IsError)
-        {
-            Application.Trace($"WebView controller cannot be created: {hr}.");
-            tcs.SetException(new WiceException("0033: WebView controller cannot be created.", Marshal.GetExceptionForHR(hr)!));
+            return await tcs.Task;
         }
-        return _loadingWebView2;
+        finally
+        {
+            _loadingWebView2 = null;
+        }
     }
 
     /// <summary>
@@ -774,10 +859,14 @@ public partial class WebView : Border, IDisposable
                 {
                     if (_webViewInfo.IsShared)
                     {
-                        var count = Interlocked.Decrement(ref WebViewInfo.SharedCount);
-                        if (count == 0)
+                        if (_sharedCountIncremented)
                         {
-                            _webViewInfo.Dispose();
+                            _sharedCountIncremented = false;
+                            var count = Interlocked.Decrement(ref WebViewInfo.SharedCount);
+                            if (count <= 0)
+                            {
+                                _webViewInfo.Dispose();
+                            }
                         }
                     }
                     else
@@ -805,7 +894,7 @@ public partial class WebView : Border, IDisposable
         public static int SharedCount;
 
         /// <summary>
-        /// True once <see cref="EnsureEnvironment"/> has successfully run (regardless of environment creation success).
+        /// True once <see cref="EnsureEnvironmentAsync"/> has successfully run (regardless of environment creation success).
         /// </summary>
         public bool Initialized;
 
@@ -854,61 +943,84 @@ public partial class WebView : Border, IDisposable
         /// </summary>
         public ICoreWebView2EnvironmentOptions? Options { get; private set; }
 
+        private Task<IComObject<ICoreWebView2Environment3>?>? _initializingTask;
+
         /// <summary>
-        /// Initializes the WebView2 loader and creates an environment (v3) with the provided parameters.
-        /// Safe to call multiple times; no-op after first call.
+        /// Asynchronously initializes the WebView2 loader and creates an environment (v3) with the provided parameters.
+        /// Safe to call multiple times; concurrent callers share the in-flight initialization task.
         /// </summary>
         /// <param name="browserExecutableFolder">Optional browser executable folder.</param>
         /// <param name="userDataFolder">Optional user data folder.</param>
         /// <param name="options">Optional environment options.</param>
-        public void EnsureEnvironment(string? browserExecutableFolder, string? userDataFolder, ICoreWebView2EnvironmentOptions? options)
+        public Task<IComObject<ICoreWebView2Environment3>?> EnsureEnvironmentAsync(string? browserExecutableFolder, string? userDataFolder, ICoreWebView2EnvironmentOptions? options)
         {
-            if (Initialized)
-                return;
+            if (Initialized && Environment != null && !Environment.IsDisposed)
+                return Task.FromResult<IComObject<ICoreWebView2Environment3>?>(Environment);
+
+            var existing = _initializingTask;
+            if (existing != null)
+                return existing;
 
             var hr = WebView2Utilities.Initialize(Assembly.GetEntryAssembly(), false);
             WebViewInitializationResult = hr;
             if (hr.IsError)
             {
                 ErrorMessage = $"WebView2 could not be initialized. Make sure it's installed properly, and WebView2Loader.dll is reachable (error: {WebViewInitializationResult}).";
-                return;
+                return Task.FromResult<IComObject<ICoreWebView2Environment3>?>(null);
             }
 
             WebViewVersion = WebView2Utilities.GetAvailableCoreWebView2BrowserVersionString(browserExecutableFolder);
+            var tcs = new TaskCompletionSource<IComObject<ICoreWebView2Environment3>?>();
+            _initializingTask = tcs.Task;
+
             using var browserExecutableFolderStr = new Pwstr(browserExecutableFolder);
             using var userDataFolderStr = new Pwstr(userDataFolder);
             hr = global::WebView2.Functions.CreateCoreWebView2EnvironmentWithOptions(browserExecutableFolderStr, userDataFolderStr, options!,
                 new CoreWebView2CreateCoreWebView2EnvironmentCompletedHandler((result, env) =>
                 {
-                    if (result.IsError)
+                    try
                     {
-                        ErrorMessage = $"WebView2 environment could not be created (error: {result}).";
-                        if (result == DirectN.Constants.RPC_E_CHANGED_MODE)
+                        if (result.IsError)
                         {
-                            ErrorMessage += " Make sure the thread is initialized as an STA thread.";
+                            ErrorMessage = $"WebView2 environment could not be created (error: {result}).";
+                            if (result == DirectN.Constants.RPC_E_CHANGED_MODE)
+                            {
+                                ErrorMessage += " Make sure the thread is initialized as an STA thread.";
+                            }
+                            tcs.TrySetResult(null);
+                            return;
                         }
-                        return;
-                    }
 
-                    if (env is not ICoreWebView2Environment3 env3)
+                        if (env is not ICoreWebView2Environment3 env3)
+                        {
+                            ErrorMessage = $"Current WebView2 version ({WebView2Utilities.GetAvailableCoreWebView2BrowserVersionString(browserExecutableFolder)}) is not supported, please upgrade WebView2.";
+                            tcs.TrySetResult(null);
+                            return;
+                        }
+
+                        Environment = new ComObject<ICoreWebView2Environment3>(env3);
+                        Initialized = true;
+                        BrowserExecutableFolder = browserExecutableFolder;
+                        UserDataFolder = userDataFolder;
+                        Options = options;
+                        tcs.TrySetResult(Environment);
+                    }
+                    finally
                     {
-                        ErrorMessage = $"Current WebView2 version ({WebView2Utilities.GetAvailableCoreWebView2BrowserVersionString(browserExecutableFolder)}) is not supported, please upgrade WebView2.";
-                        return;
+                        _initializingTask = null;
                     }
-
-                    Environment = new ComObject<ICoreWebView2Environment3>(env3);
                 }));
+
             WebViewEnvironmentInitializationResult = hr;
             if (hr.IsError)
             {
+                _initializingTask = null;
                 ErrorMessage = $"WebView2 environment could not be initialized (error: {WebViewEnvironmentInitializationResult}).";
-                return;
+                tcs.TrySetResult(null);
+                return tcs.Task;
             }
 
-            Initialized = true;
-            BrowserExecutableFolder = browserExecutableFolder;
-            UserDataFolder = userDataFolder;
-            Options = options;
+            return tcs.Task;
         }
 
         /// <summary>
@@ -916,6 +1028,7 @@ public partial class WebView : Border, IDisposable
         /// </summary>
         public void Dispose()
         {
+            _initializingTask = null;
             WebViewInitializationResult = null;
             WebViewVersion = null;
             ErrorMessage = null;

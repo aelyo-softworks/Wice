@@ -170,11 +170,27 @@ public partial class Dialog : Popup, IOneChildParent
     /// <summary>
     /// Closes the dialog by animating removal and removing it from the visual tree.
     /// </summary>
-    public virtual void Close() => Compositor?.RunScopedBatch(AnimateRemove, () =>
+    public virtual void Close() => Close(animate: true);
+
+    /// <summary>
+    /// Closes the dialog, optionally animating its removal, and removes it from the visual tree.
+    /// </summary>
+    /// <param name="animate"><see langword="true"/> to play the close animation when a compositor is available; <see langword="false"/> to remove immediately.</param>
+    public virtual void Close(bool animate)
     {
+        if (animate && Compositor != null)
+        {
+            Compositor.RunScopedBatch(AnimateRemove, () =>
+            {
+                OnClosed(this, EventArgs.Empty);
+                base.Remove();
+            });
+            return;
+        }
+
         OnClosed(this, EventArgs.Empty);
         base.Remove();
-    });
+    }
 
     /// <inheritdoc/>
     public override bool? Remove(bool deep = true)

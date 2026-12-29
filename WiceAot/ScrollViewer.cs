@@ -666,20 +666,27 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
         base.OnMouseButtonUp(sender, e);
     }
 
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        Interlocked.Exchange(ref _timer, null)?.SafeDispose();
+        base.OnDetachingFromComposition(sender, e);
+    }
+
     private void DoAction(Action action, EventArgs e)
     {
         action();
         if (e is MouseEventArgs)
         {
 #if DEBUG
-            if (Application.IsDebuggerAttached)
+            if (!Application.IsDebuggerAttached)
 #endif
             {
                 if (Window == null)
                     return;
 
                 CaptureMouse();
-                _timer ??= new Timer((state) => Window.RunTaskOnMainThread(action), null, _repeatDueTime, _repeatPeriod);
+                _timer ??= new Timer(_ => Window?.RunTaskOnMainThread(action), null, _repeatDueTime, _repeatPeriod);
             }
         }
     }
