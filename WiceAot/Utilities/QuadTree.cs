@@ -124,7 +124,18 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
     /// </summary>
     /// <param name="bounds">The query bounds.</param>
     /// <returns><see langword="true"/> if at least one item intersects; otherwise, <see langword="false"/>.</returns>
-    public bool IntersectsWithNodes(D2D_RECT_F bounds) => _root.GetIntersectingNodes(bounds).Any();
+    public bool IntersectsWithNodes(D2D_RECT_F bounds) => _root.IntersectsWithNodes(bounds);
+
+    /// <summary>
+    /// Appends all items whose bounds intersect with <paramref name="bounds"/> into <paramref name="results"/> without allocating iterators.
+    /// </summary>
+    /// <param name="bounds">The query bounds.</param>
+    /// <param name="results">The destination list that receives matching items.</param>
+    public void GetIntersectingNodes(D2D_RECT_F bounds, List<T> results)
+    {
+        ExceptionExtensions.ThrowIfNull(results, nameof(results));
+        _root.GetIntersectingNodes(bounds, results);
+    }
 
     /// <summary>
     /// Returns all items whose bounds intersect with the given <paramref name="bounds"/>.
@@ -281,6 +292,80 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
 
             _nodes = n;
             return this;
+        }
+
+        public bool IntersectsWithNodes(D2D_RECT_F bounds)
+        {
+            var last = _nodes;
+            if (last != null)
+            {
+                var n = last;
+                do
+                {
+                    n = n.Next;
+                    if (n == null)
+                        break;
+
+                    if (n.Bounds.IntersectsWith(bounds))
+                        return true;
+                }
+                while (n != last);
+            }
+
+            if (_topLeft != null && _topLeft.Bounds.IntersectsWith(bounds) && _topLeft.IntersectsWithNodes(bounds))
+                return true;
+
+            if (_topRight != null && _topRight.Bounds.IntersectsWith(bounds) && _topRight.IntersectsWithNodes(bounds))
+                return true;
+
+            if (_bottomLeft != null && _bottomLeft.Bounds.IntersectsWith(bounds) && _bottomLeft.IntersectsWithNodes(bounds))
+                return true;
+
+            if (_bottomRight != null && _bottomRight.Bounds.IntersectsWith(bounds) && _bottomRight.IntersectsWithNodes(bounds))
+                return true;
+
+            return false;
+        }
+
+        public void GetIntersectingNodes(D2D_RECT_F bounds, List<T> results)
+        {
+            if (_topLeft != null && _topLeft.Bounds.IntersectsWith(bounds))
+            {
+                _topLeft.GetIntersectingNodes(bounds, results);
+            }
+
+            if (_topRight != null && _topRight.Bounds.IntersectsWith(bounds))
+            {
+                _topRight.GetIntersectingNodes(bounds, results);
+            }
+
+            if (_bottomLeft != null && _bottomLeft.Bounds.IntersectsWith(bounds))
+            {
+                _bottomLeft.GetIntersectingNodes(bounds, results);
+            }
+
+            if (_bottomRight != null && _bottomRight.Bounds.IntersectsWith(bounds))
+            {
+                _bottomRight.GetIntersectingNodes(bounds, results);
+            }
+
+            var last = _nodes;
+            if (last != null)
+            {
+                var n = last;
+                do
+                {
+                    n = n.Next;
+                    if (n == null)
+                        break;
+
+                    if (n.Bounds.IntersectsWith(bounds))
+                    {
+                        results.Add(n.Node);
+                    }
+                }
+                while (n != last);
+            }
         }
 
         public IEnumerable<QuadNode> GetIntersectingNodes(D2D_RECT_F bounds)

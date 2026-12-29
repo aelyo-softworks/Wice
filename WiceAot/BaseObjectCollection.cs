@@ -118,7 +118,7 @@ public class BaseObjectCollection<T>(int maxChildrenCount = int.MaxValue) : Base
             return;
         }
 
-        Insert(index, item);
+        Insert(index + 1, item);
     }
 
     /// <summary>

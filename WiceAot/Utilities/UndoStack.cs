@@ -13,7 +13,9 @@ public class UndoStack<T>
     /// </summary>
     protected readonly object SyncObject = new();
 
-    private readonly Stack<T> _undo = new();
+    private readonly T[] _undo;
+    private int _undoTop;
+    private int _undoCount;
     private readonly Stack<T> _redo = new();
 
     /// <summary>
@@ -29,6 +31,7 @@ public class UndoStack<T>
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
 #endif
         Capacity = capacity;
+        _undo = new T[capacity];
     }
 
     /// <summary>
@@ -39,12 +42,12 @@ public class UndoStack<T>
     /// <summary>
     /// Gets the current number of available undo items.
     /// </summary>
-    public int UndoCount => _undo.Count;
+    public int UndoCount { get { lock (SyncObject) return _undoCount; } }
 
     /// <summary>
     /// Gets the current number of available redo items.
     /// </summary>
-    public int RedoCount => _redo.Count;
+    public int RedoCount { get { lock (SyncObject) return _redo.Count; } }
 
     /// <summary>
     /// Clears both undo and redo stacks.
@@ -53,7 +56,9 @@ public class UndoStack<T>
     {
         lock (SyncObject)
         {
-            _undo.Clear();
+            Array.Clear(_undo, 0, _undo.Length);
+            _undoTop = 0;
+            _undoCount = 0;
             _redo.Clear();
         }
     }
@@ -66,26 +71,12 @@ public class UndoStack<T>
     {
         lock (SyncObject)
         {
-            if (_undo.Count >= Capacity)
+            _undo[_undoTop] = item;
+            _undoTop = (_undoTop + 1) % Capacity;
+            if (_undoCount < Capacity)
             {
-                // we need to roll the list. not the best performance.
-                // get all elements except 1st one
-                var array = new T[_undo.Count - 1];
-                for (var i = 0; i < array.Length; i++)
-                {
-                    array[i] = _undo.Pop();
-                }
-
-                _undo.Clear();
-
-                // push them back (reverse order)
-                for (var i = array.Length - 1; i >= 0; i--)
-                {
-                    _undo.Push(array[i]);
-                }
+                _undoCount++;
             }
-
-            _undo.Push(item);
             _redo.Clear();
         }
     }
@@ -112,13 +103,16 @@ public class UndoStack<T>
     {
         lock (SyncObject)
         {
-            if (_undo.Count == 0)
+            if (_undoCount == 0)
             {
                 item = default;
                 return false;
             }
 
-            item = _undo.Pop()!;
+            _undoTop = (_undoTop - 1 + Capacity) % Capacity;
+            _undoCount--;
+            item = _undo[_undoTop]!;
+            _undo[_undoTop] = default!;
             _redo.Push(existing);
             return true;
         }
@@ -153,7 +147,12 @@ public class UndoStack<T>
             }
 
             item = _redo.Pop()!;
-            _undo.Push(existing);
+            _undo[_undoTop] = existing;
+            _undoTop = (_undoTop + 1) % Capacity;
+            if (_undoCount < Capacity)
+            {
+                _undoCount++;
+            }
             return true;
         }
     }

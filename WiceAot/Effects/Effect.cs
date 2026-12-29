@@ -96,7 +96,7 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
 
         if (index >= _sources.Count)
         {
-            for (var i = 0; i < (index - _sources.Count); i++)
+            while (_sources.Count < index)
             {
                 _sources.Add(null);
             }
@@ -132,7 +132,7 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
             // enums are passed as UInt32
             var type = value.GetType();
             if (type.IsEnum)
-                return statics.Object.CreateUInt32((uint)(int)value, out ptr);
+                return statics.Object.CreateUInt32(Convert.ToUInt32(value, CultureInfo.InvariantCulture), out ptr);
 
             var tc = Type.GetTypeCode(type);
             switch (tc)
@@ -258,6 +258,7 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
                 var def = new PropDef(prop, effectProp.Index, effectProp.Mapping);
                 list.Add(def);
             }
+            list.Sort((a, b) => a.Index.CompareTo(b.Index));
             list = _properties.AddOrUpdate(type, list, (k, o) => o);
         }
         return list;
@@ -322,14 +323,24 @@ public abstract partial class Effect(uint sourcesCount = 0) : BaseObject, IGraph
         try
         {
             var defs = GetPropDefs(GetType());
-            if (index >= defs.Count)
+            PropDef? matched = null;
+            for (var i = 0; i < defs.Count; i++)
+            {
+                if (defs[i].Index == (int)index)
+                {
+                    matched = defs[i];
+                    break;
+                }
+            }
+
+            if (matched == null)
             {
                 value = 0;
                 Application.Trace(this + " index:" + index + " E_BOUNDS");
                 return WiceCommons.E_BOUNDS;
             }
 
-            return defs[(int)index].GetPropertyValue(this, out value);
+            return matched.GetPropertyValue(this, out value);
         }
         catch
         {

@@ -209,8 +209,12 @@ public partial class GridSplitter : Visual
                 }
                 else
                 {
-                    // freeze other star dimensions to their current final size
-                    if (dim.DesiredSize.HasValue)
+                    // freeze other dimensions to their drag-start size so repeated drag events don't drift
+                    if (state.OtherDesiredSizes.TryGetValue(dim, out var initialSize))
+                    {
+                        dim.Stars = initialSize;
+                    }
+                    else if (dim.DesiredSize.HasValue)
                     {
                         dim.Stars = dim.DesiredSize.Value;
                     }
@@ -306,7 +310,26 @@ public partial class GridSplitter : Visual
                 NextStars = next.Stars;
                 NextDesiredSize = next.DesiredSize;
             }
+
+            var parent = visual.Parent;
+            var dim = visual.Dimension;
+            if (parent != null && dim != null && visual.Orientation.HasValue)
+            {
+                IEnumerable<GridDimension> dimensions = visual.Orientation == Wice.Orientation.Horizontal ? parent.Rows : parent.Columns;
+                foreach (var d in dimensions)
+                {
+                    if (d != dim && d != prev && d != next && d.DesiredSize.HasValue)
+                    {
+                        OtherDesiredSizes[d] = d.DesiredSize.Value;
+                    }
+                }
+            }
         }
+
+        /// <summary>
+        /// Gets the baseline desired sizes of non-adjacent dimensions captured at drag start.
+        /// </summary>
+        internal Dictionary<GridDimension, float> OtherDesiredSizes { get; } = [];
 
         /// <summary>
         /// Gets the original fixed size of the previous dimension (may be NaN for Auto).

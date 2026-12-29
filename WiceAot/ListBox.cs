@@ -141,7 +141,7 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         if (children.Length == 0)
             return base.MeasureCore(constraint);
 
-        var childConstraint = new D2D_SIZE_F(constraint.width, constraint.height / children.Length);
+        var childConstraint = new D2D_SIZE_F(constraint.width, float.PositiveInfinity);
         var maxChildDesiredWidth = 0f;
         var height = 0f;
 
@@ -167,13 +167,12 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         if (IntegralHeight)
         {
             var first = VisibleChildren.FirstOrDefault();
-            if (first != null)
+            if (first != null && first.DesiredSize.height > 0)
             {
                 var mod = finalRect.Height % first.DesiredSize.height;
                 if (mod != 0)
                 {
                     finalRect = new D2D_RECT_F(finalRect.left, finalRect.top, finalRect.right, finalRect.bottom - mod);
-                    Height = finalRect.Height;
                 }
             }
         }
@@ -284,12 +283,26 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         Window!.ThemeDpiEvent += OnThemeDpiEvent;
     }
 
+    private DataSource? _boundDataSource;
+
     /// <inheritdoc />
     protected override void OnDetachingFromComposition(object? sender, EventArgs e)
     {
+        UnbindDataSource();
         base.OnDetachingFromComposition(sender, e);
         Window!.ThemeDpiEvent -= OnThemeDpiEvent;
     }
+
+    private void UnbindDataSource()
+    {
+        var bound = Interlocked.Exchange(ref _boundDataSource, null);
+        if (bound != null)
+        {
+            bound.SourceChanged -= OnBoundDataSourceChanged;
+        }
+    }
+
+    private void OnBoundDataSourceChanged(object? sender, EventArgs e) => UpdateDataSourceItems();
 
     /// <summary>
     /// Called when theme DPI changes. Override to adjust item visuals. No action by default.
@@ -429,17 +442,37 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         if (visuals == null)
             return;
 
-        var once = false;
-        foreach (var visual in visuals.OfType<ItemVisual>())
+        var changed = false;
+        var mode = SelectionMode;
+        if (mode == SelectionMode.Single)
         {
-            if (visual == null)
-                continue;
+            var first = visuals.FirstOrDefault(v => v != null && IsChild(v));
+            if (first != null)
+            {
+                foreach (var item in Items.ToArray())
+                {
+                    if (UpdateItemSelection(item, item == first))
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        else
+        {
+            foreach (var visual in visuals)
+            {
+                if (visual == null || !IsChild(visual))
+                    continue;
 
-            Select(visual);
-            once = true;
+                if (UpdateItemSelection(visual, true))
+                {
+                    changed = true;
+                }
+            }
         }
 
-        if (once)
+        if (changed)
         {
             OnSelectionChanged();
         }
@@ -454,17 +487,19 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         if (visuals == null)
             return;
 
-        var once = false;
-        foreach (var visual in visuals.OfType<ItemVisual>())
+        var changed = false;
+        foreach (var visual in visuals)
         {
-            if (visual == null)
+            if (visual == null || !IsChild(visual))
                 continue;
 
-            Unselect(visual);
-            once = true;
+            if (UpdateItemSelection(visual, false))
+            {
+                changed = true;
+            }
         }
 
-        if (once)
+        if (changed)
         {
             OnSelectionChanged();
         }
@@ -553,86 +588,93 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     /// </summary>
     protected virtual void BindDataSource()
     {
+        UnbindDataSource();
+
         var ds = DataSource;
-        if (ds is not DataSource source)
+        if (ds == null)
         {
-            source = new DataSource(ds);
+            UpdateDataSourceItems();
+            return;
         }
 
-        updateSource();
-        source.SourceChanged += (s, e) => updateSource();
+        var source = ds as DataSource ?? new DataSource(ds);
+        _boundDataSource = source;
+        source.SourceChanged += OnBoundDataSourceChanged;
+        UpdateDataSourceItems();
+    }
 
-        void updateSource()
+    private void UpdateDataSourceItems()
+    {
+        if (Compositor == null)
+            return;
+
+        var ds = DataSource;
+        var source = _boundDataSource;
+        var selected = SelectedItems.Select(i => i.Data).ToArray();
+        Children.Clear();
+        if (ds != null && source != null)
         {
-            if (Compositor == null)
-                return;
+            var binder = DataBinder ?? new DataBinder();
+            binder.ItemVisualAdder ??= AddItemVisual;
+            binder.DataItemVisualCreator ??= CreateDataItemVisual;
+            binder.DataItemVisualBinder ??= BindDataItemVisual;
+            var lbdb = binder as ListBoxDataBinder;
+            lbdb?.SeparatorVisualCreator ??= CreateSeparatorVisual;
 
-            var selected = SelectedItems.Select(i => i.Data).ToArray();
-            Children.Clear();
-            if (ds != null)
+            var options = new DataSourceEnumerateOptions { Member = DataItemMember, Format = DataItemFormat };
+            object? last = null;
+            var lastSet = false;
+            foreach (var data in source.Enumerate(options))
             {
-                var binder = DataBinder ?? new DataBinder();
-                binder.ItemVisualAdder ??= AddItemVisual;
-                binder.DataItemVisualCreator ??= CreateDataItemVisual;
-                binder.DataItemVisualBinder ??= BindDataItemVisual;
-                var lbdb = binder as ListBoxDataBinder;
-                lbdb?.SeparatorVisualCreator ??= CreateSeparatorVisual;
-
-                var options = new DataSourceEnumerateOptions { Member = DataItemMember, Format = DataItemFormat };
-                object? last = null;
-                var lastSet = false;
-                foreach (var data in source.Enumerate(options))
-                {
-                    if (lastSet)
-                    {
-                        bindItem(last, false);
-                    }
-                    last = data;
-                    lastSet = true;
-                }
-
                 if (lastSet)
                 {
-                    bindItem(last, true);
+                    bindItem(last, false);
                 }
+                last = data;
+                lastSet = true;
+            }
 
-                void bindItem(object? data, bool isLast)
+            if (lastSet)
+            {
+                bindItem(last, true);
+            }
+
+            void bindItem(object? data, bool isLast)
+            {
+                var ctx = new ListBoxDataBindContext(this, data, Children.Count, isLast);
+                binder.DataItemVisualCreator(ctx);
+                if (ctx.DataVisual != null && binder.ItemVisualAdder != null)
                 {
-                    var ctx = new ListBoxDataBindContext(this, data, Children.Count, isLast);
-                    binder.DataItemVisualCreator(ctx);
-                    if (ctx.DataVisual != null && binder.ItemVisualAdder != null)
+                    binder.ItemVisualAdder(ctx);
+                    var item = ctx.ItemVisual;
+                    if (item != null)
                     {
-                        binder.ItemVisualAdder(ctx);
-                        var item = ctx.ItemVisual;
-                        if (item != null)
+                        item.Children.Add(ctx.DataVisual!);
+                        Children.Add(item);
+                        binder.DataItemVisualBinder(ctx);
+                        UpdateItemSelection(item, null);
+
+                        OnItemDataBound(this, new ValueEventArgs<ListBoxDataBindContext>(ctx));
+
+                        if (!isLast && lbdb != null && lbdb.SeparatorVisualCreator != null)
                         {
-                            item.Children.Add(ctx.DataVisual!);
-                            Children.Add(item);
-                            binder.DataItemVisualBinder(ctx);
-                            UpdateItemSelection(item, null);
-
-                            OnItemDataBound(this, new ValueEventArgs<ListBoxDataBindContext>(ctx));
-
-                            if (!isLast && lbdb != null && lbdb.SeparatorVisualCreator != null)
+                            lbdb.SeparatorVisualCreator(ctx);
+                            if (ctx.SeparatorVisual != null)
                             {
-                                lbdb.SeparatorVisualCreator(ctx);
-                                if (ctx.SeparatorVisual != null)
-                                {
-                                    Children.Add(ctx.SeparatorVisual);
-                                }
+                                Children.Add(ctx.SeparatorVisual);
                             }
                         }
                     }
                 }
             }
-
-            if (!selected.SequenceEqual(SelectedItems.Select(i => i.Data)))
-            {
-                OnSelectionChanged();
-            }
-
-            OnDataBound(this, EventArgs.Empty);
         }
+
+        if (!selected.SequenceEqual(SelectedItems.Select(i => i.Data)))
+        {
+            OnSelectionChanged();
+        }
+
+        OnDataBound(this, EventArgs.Empty);
     }
 
     /// <summary>

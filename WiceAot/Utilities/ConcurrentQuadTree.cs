@@ -150,7 +150,21 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
     {
         lock (_lock)
         {
-            return _root.GetIntersectingNodes(bounds).Any();
+            return _root.IntersectsWithNodes(bounds);
+        }
+    }
+
+    /// <summary>
+    /// Appends all items whose bounds intersect with <paramref name="bounds"/> into <paramref name="results"/> without allocating iterators.
+    /// </summary>
+    /// <param name="bounds">The query bounds.</param>
+    /// <param name="results">The destination list that receives matching items.</param>
+    public virtual void GetIntersectingNodes(D2D_RECT_F bounds, List<T> results)
+    {
+        ExceptionExtensions.ThrowIfNull(results, nameof(results));
+        lock (_lock)
+        {
+            _root.GetIntersectingNodes(bounds, results);
         }
     }
 
@@ -161,16 +175,12 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
     /// <returns>An enumerable of items intersecting the query bounds.</returns>
     public virtual IEnumerable<T> GetIntersectingNodes(D2D_RECT_F bounds)
     {
-        T[] nodes;
+        var results = new List<T>();
         lock (_lock)
         {
-            nodes = [.. _root.GetIntersectingNodes(bounds).Select(node => node.Node)];
+            _root.GetIntersectingNodes(bounds, results);
         }
-
-        foreach (var node in nodes)
-        {
-            yield return node;
-        }
+        return results;
     }
 
     /// <inheritdoc />

@@ -1079,6 +1079,8 @@ public partial class Window : Canvas, ITitleBarParent
     /// if no visuals intersect with the point.</returns>
     public IReadOnlyList<Visual> GetIntersectingVisuals(D2D_POINT_2F point, IComparer<Visual>? comparer = null) => GetIntersectingVisuals(D2D_RECT_F.Sized(point.x, point.y, 1, 1), comparer);
 
+    private static readonly VisualDepthComparer _defaultDepthComparer = new();
+
     /// <summary>
     /// Retrieves a list of visuals that intersect with the specified bounds.
     /// </summary>
@@ -1089,34 +1091,44 @@ public partial class Window : Canvas, ITitleBarParent
     /// based on the provided comparer or the default depth-based order.</returns>
     public virtual IReadOnlyList<Visual> GetIntersectingVisuals(D2D_RECT_F bounds, IComparer<Visual>? comparer = null)
     {
-        var list = GetIntersectingVisualsPrivate(bounds).ToList();
-        list.Sort(comparer ?? new VisualDepthComparer());
-        return list.AsReadOnly();
-    }
+        EnsureViewOrders();
 
-    private IEnumerable<Visual> GetIntersectingVisualsPrivate(D2D_RECT_F bounds)
-    {
-        var modals = new HashSet<Visual>();
+        var list = new List<Visual>();
+        HashSet<Visual>? modals = null;
         if (ModalsIntersectWithAllBounds)
         {
             foreach (var visual in ModalVisuals)
             {
-                modals.Add(visual);
-                yield return visual;
+                modals ??= [];
+                if (modals.Add(visual))
+                {
+                    list.Add(visual);
+                }
             }
         }
 
         var qt = _visualsTree;
-        if (qt == null)
-            yield break;
-
-        foreach (var visual in qt.GetIntersectingNodes(bounds))
+        if (qt != null)
         {
-            if (modals.Contains(visual))
-                continue;
-
-            yield return visual;
+            var start = list.Count;
+            qt.GetIntersectingNodes(bounds, list);
+            if (modals != null && list.Count > start)
+            {
+                for (var i = list.Count - 1; i >= start; i--)
+                {
+                    if (modals.Contains(list[i]))
+                    {
+                        list.RemoveAt(i);
+                    }
+                }
+            }
         }
+
+        if (list.Count > 1)
+        {
+            list.Sort(comparer ?? _defaultDepthComparer);
+        }
+        return list;
     }
 
     /// <summary>
@@ -1625,6 +1637,18 @@ public partial class Window : Canvas, ITitleBarParent
         return task.Unwrap();
     }
 
+    private string? _lastClipFrameKey;
+    internal bool _viewOrdersDirty;
+
+    internal void EnsureViewOrders()
+    {
+        if (!_viewOrdersDirty)
+            return;
+
+        _viewOrdersDirty = false;
+        ResetViewOrders(0);
+    }
+
     /// <summary>
     /// Clips the window frame to exclude the area occupied by the title bar buttons  (e.g., minimize, maximize, close)
     /// when the window is in merged frame mode.
@@ -1651,6 +1675,10 @@ public partial class Window : Canvas, ITitleBarParent
                 buttonsHeight++; // REVIEW: is this always 1?
 
                 var rc = WindowRect.ToD2D_RECT_F();
+                var key = "ClipFrame" + rc.Size.ToString() + "\0" + buttonsWidth + "\0" + buttonsHeight;
+                if (_lastClipFrameKey == key && CompositionVisual?.Clip != null)
+                    return;
+
                 using var path = Application.CurrentResourceManager.D2DFactory.CreatePathGeometry();
 
                 using (var sink = path.Open())
@@ -1663,12 +1691,12 @@ public partial class Window : Canvas, ITitleBarParent
                     sink.Object.Close();
                 }
 
-                var key = "ClipFrame" + rc.ToString() + "\0" + buttonsWidth + "\0" + buttonsHeight;
                 var geoSource = new GeometrySource2D(key) { Geometry = path.Object };
                 var geo = Compositor!.CreatePathGeometry(new CompositionPath(geoSource));
                 var oldClip = CompositionVisual!.Clip;
                 CompositionVisual.Clip = Compositor.CreateGeometricClip(geo);
                 oldClip?.Dispose();
+                _lastClipFrameKey = key;
             }
         }
     }
@@ -2009,13 +2037,27 @@ public partial class Window : Canvas, ITitleBarParent
 
         void clearNotEntered()
         {
-            var e = new DragDropEventArgs(DragDropEventType.Leave);
+            if (_ddEntered.Count == 0)
+                return;
+
+            var leaveArgs = new DragDropEventArgs(DragDropEventType.Leave);
+            List<Visual>? toRemove = null;
             foreach (var visual in _ddEntered)
             {
                 if (visual == entered)
                     continue;
 
-                visual.OnDragDrop(e);
+                visual.OnDragDrop(leaveArgs);
+                toRemove ??= [];
+                toRemove.Add(visual);
+            }
+
+            if (toRemove != null)
+            {
+                foreach (var visual in toRemove)
+                {
+                    _ddEntered.Remove(visual);
+                }
             }
         }
     }
@@ -2650,14 +2692,17 @@ public partial class Window : Canvas, ITitleBarParent
 
     private void MeasureWindow(bool force)
     {
-        UpdateFrameVisual();
-        if (FrameVisual == null) // window was destroyed
-            return;
-
         var stc = MeasureToContent;
         var cr = ClientRect;
         var rc = cr.ToD2D_RECT_F();
-        if (_lastClientRect == rc && !force && stc == DimensionOptions.Manual)
+        if (FrameVisual != null && _lastClientRect == rc && !force && stc == DimensionOptions.Manual)
+            return;
+
+        if (FrameVisual == null || _lastClientRect != rc)
+        {
+            UpdateFrameVisual();
+        }
+        if (FrameVisual == null) // window was destroyed
             return;
 
         _lastClientRect = rc;
@@ -3091,6 +3136,7 @@ public partial class Window : Canvas, ITitleBarParent
         Application.RemoveWindow(this, false);
         _compositionTarget?.Dispose();
         _compositionTarget = null;
+        _lastClipFrameKey = null;
         FrameVisual?.Dispose();
         FrameVisual = null;
 
@@ -3735,7 +3781,7 @@ public partial class Window : Canvas, ITitleBarParent
             }
 
             _mousedEnteredVisuals.Clear();
-            _mousedEnteredVisuals = [.. e._visualsStack];
+            _mousedEnteredVisuals.AddRange(e._visualsStack);
 
             // tooltip handling
             if (msg == MessageDecoder.WM_MOUSEHOVER)
@@ -4256,7 +4302,21 @@ public partial class Window : Canvas, ITitleBarParent
     /// Retrieves the topmost modal visual based on its Z-index.
     /// </summary>
     /// <returns>The modal visual with the highest Z-index, or <see langword="null"/> if no modal visuals are present.</returns>
-    public virtual Visual? GetTopModal() => ModalVisuals.OrderBy(m => m.ZIndexOrDefault).LastOrDefault();
+    public virtual Visual? GetTopModal()
+    {
+        Visual? top = null;
+        int? topZ = null;
+        foreach (var modal in ModalVisuals)
+        {
+            var z = modal.ZIndexOrDefault;
+            if (top == null || Nullable.Compare(z, topZ) >= 0)
+            {
+                top = modal;
+                topZ = z;
+            }
+        }
+        return top;
+    }
 
     /// <summary>
     /// Determines whether the specified visual can receive input.
@@ -4685,9 +4745,6 @@ public partial class Window : Canvas, ITitleBarParent
 
                         HT? HitTestWithoutWindowsFrame()
                         {
-                            if (!win.IsResizable)
-                                return null;
-
                             rc = win.WindowRect;
                             var ncx = lParam.Value.SignedLOWORD();
                             var ncy = lParam.Value.SignedHIWORD();
@@ -4695,33 +4752,36 @@ public partial class Window : Canvas, ITitleBarParent
                             var cliy = ncy - rc.top;
                             if (clix >= 0 && clix < rc.Width && cliy >= 0 && cliy <= rc.Height)
                             {
-                                if (clix < win.BorderWidth)
+                                if (win.IsResizable)
                                 {
-                                    if (cliy <= win.BorderHeight)
-                                        return HT.HTTOPLEFT;
+                                    if (clix < win.BorderWidth)
+                                    {
+                                        if (cliy <= win.BorderHeight)
+                                            return HT.HTTOPLEFT;
 
-                                    if (cliy >= (rc.Height - win.BorderHeight))
-                                        return HT.HTBOTTOMLEFT;
+                                        if (cliy >= (rc.Height - win.BorderHeight))
+                                            return HT.HTBOTTOMLEFT;
 
-                                    return HT.HTLEFT;
+                                        return HT.HTLEFT;
+                                    }
+
+                                    if (clix > (rc.Width - win.BorderWidth))
+                                    {
+                                        if (cliy <= win.BorderHeight)
+                                            return HT.HTTOPRIGHT;
+
+                                        if (cliy >= (rc.Height - win.BorderHeight))
+                                            return HT.HTBOTTOMRIGHT;
+
+                                        return HT.HTRIGHT;
+                                    }
+
+                                    if (cliy < win.BorderHeight)
+                                        return HT.HTTOP;
+
+                                    if (cliy > (rc.Height - win.BorderHeight))
+                                        return HT.HTBOTTOM;
                                 }
-
-                                if (clix > (rc.Width - win.BorderWidth))
-                                {
-                                    if (cliy <= win.BorderHeight)
-                                        return HT.HTTOPRIGHT;
-
-                                    if (cliy >= (rc.Height - win.BorderHeight))
-                                        return HT.HTBOTTOMRIGHT;
-
-                                    return HT.HTRIGHT;
-                                }
-
-                                if (cliy < win.BorderHeight)
-                                    return HT.HTTOP;
-
-                                if (cliy > (rc.Height - win.BorderHeight))
-                                    return HT.HTBOTTOM;
 
                                 var cli = D2D_RECT_F.Sized(clix, cliy, 0, 0);
                                 var titleBar = win.MainTitleBar;
@@ -4785,7 +4845,7 @@ public partial class Window : Canvas, ITitleBarParent
                     {
                         case HT.HTCLOSE:
                             WiceCommons.SendMessageW(hwnd, MessageDecoder.WM_SYSCOMMAND, new WPARAM { Value = (int)SC.SC_CLOSE });
-                            break;
+                            return LRESULT.Null;
 
                         case HT.HTMAXBUTTON:
                             if (win.IsZoomed)
@@ -4796,11 +4856,11 @@ public partial class Window : Canvas, ITitleBarParent
                             {
                                 WiceCommons.SendMessageW(hwnd, MessageDecoder.WM_SYSCOMMAND, new WPARAM { Value = (int)SC.SC_MAXIMIZE });
                             }
-                            break;
+                            return LRESULT.Null;
 
                         case HT.HTMINBUTTON:
                             WiceCommons.SendMessageW(hwnd, MessageDecoder.WM_SYSCOMMAND, new WPARAM { Value = (int)SC.SC_MINIMIZE });
-                            break;
+                            return LRESULT.Null;
                     }
                 }
                 return NativeWindow.DefWindowProc(hwnd, msg, wParam, lParam);
@@ -4846,11 +4906,17 @@ public partial class Window : Canvas, ITitleBarParent
                     var cx = WiceCommons.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXDOUBLECLK);
                     var cy = WiceCommons.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYDOUBLECLK);
 
-                    pce.IsDoubleClick = ((win._lastPointerDownTime + WiceCommons.GetDoubleClickTime() * 10000) > info.PerformanceCount)
+                    var ticksPerMs = (ulong)Math.Max(1L, Stopwatch.Frequency / 1000L);
+                    pce.IsDoubleClick = win._lastPointerDownTime != 0
+                        && ((win._lastPointerDownTime + WiceCommons.GetDoubleClickTime() * ticksPerMs) > info.PerformanceCount)
                         && (Math.Abs(win._lastPointerDownPositionX - pt.x) < cx)
                         && (Math.Abs(win._lastPointerDownPositionY - pt.y) < cy);
 
-                    if (!pce.IsDoubleClick)
+                    if (pce.IsDoubleClick)
+                    {
+                        win._lastPointerDownTime = 0;
+                    }
+                    else
                     {
                         win._lastPointerDownPositionX = pt.x;
                         win._lastPointerDownPositionY = pt.y;

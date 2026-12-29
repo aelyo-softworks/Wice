@@ -863,14 +863,7 @@ public static class UIExtensions
     public static float Ease(this IEasingFunction? function, float normalizedTime, EasingMode mode = EasingMode.In)
     {
         if (function == null)
-        {
-            return mode switch
-            {
-                EasingMode.In => normalizedTime,
-                EasingMode.Out => -normalizedTime,
-                _ => normalizedTime < 0.5f ? normalizedTime : normalizedTime - 1 + 0.5f,
-            };
-        }
+            return normalizedTime;
 
         return mode switch
         {

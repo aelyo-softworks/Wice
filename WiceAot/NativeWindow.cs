@@ -12,6 +12,7 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
 #endif
 {
     private static readonly ConcurrentHashSet<string> _classesNames = [];
+    private static readonly Lock _registerClassLock = new();
 
     /// <summary>
     /// Gets a delegate to the default window procedure (DefWindowProcW).
@@ -1088,25 +1089,35 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
         if (windowProc == 0)
             throw new ArgumentException(null, nameof(windowProc));
 
-        fixed (char* name = className)
+        lock (_registerClassLock)
         {
-            if (!WiceCommons.GetClassInfoW(new HINSTANCE { Value = Application.ModuleHandle.Value }, new PWSTR(name), out _))
+            fixed (char* name = className)
             {
-                var cls = new WNDCLASSW
+                if (!WiceCommons.GetClassInfoW(new HINSTANCE { Value = Application.ModuleHandle.Value }, new PWSTR(name), out _))
                 {
-                    style = styles,
-                    lpfnWndProc = windowProc,
-                    hInstance = new HINSTANCE { Value = Application.ModuleHandle.Value },
-                    lpszClassName = new PWSTR(name),
-                    //cls.hCursor = DirectN.Cursor.Arrow.Handle; // we set the cursor ourselves, otherwise the cursor will blink
-                    hbrBackground = background
-                };
-                if (WiceCommons.RegisterClassW(cls) == 0)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                    var cls = new WNDCLASSW
+                    {
+                        style = styles,
+                        lpfnWndProc = windowProc,
+                        hInstance = new HINSTANCE { Value = Application.ModuleHandle.Value },
+                        lpszClassName = new PWSTR(name),
+                        //cls.hCursor = DirectN.Cursor.Arrow.Handle; // we set the cursor ourselves, otherwise the cursor will blink
+                        hbrBackground = background
+                    };
+                    if (WiceCommons.RegisterClassW(cls) == 0)
+                    {
+                        const int ERROR_CLASS_ALREADY_EXISTS = 1410;
+                        var gle = Marshal.GetLastWin32Error();
+                        if (gle == ERROR_CLASS_ALREADY_EXISTS)
+                            return false;
 
-                //Trace("Class '" + className + "' registered.");
-                _classesNames.Add(className);
-                return true;
+                        throw new Win32Exception(gle);
+                    }
+
+                    //Trace("Class '" + className + "' registered.");
+                    _classesNames.Add(className);
+                    return true;
+                }
             }
         }
 
@@ -1181,12 +1192,18 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
             uCol = 2;
         }
 
-        var hitTests = new HT[,]{
-            { HT.HTTOPLEFT, fOnResizeBorder? HT.HTTOP: HT.HTCAPTION,    HT.HTTOPRIGHT},
-            { HT.HTLEFT, HT.HTNOWHERE, HT.HTRIGHT},
-            { HT.HTBOTTOMLEFT, HT.HTBOTTOM, HT.HTBOTTOMRIGHT },
+        return (uRow, uCol) switch
+        {
+            (0, 0) => HT.HTTOPLEFT,
+            (0, 1) => fOnResizeBorder ? HT.HTTOP : HT.HTCAPTION,
+            (0, 2) => HT.HTTOPRIGHT,
+            (1, 0) => HT.HTLEFT,
+            (1, 2) => HT.HTRIGHT,
+            (2, 0) => HT.HTBOTTOMLEFT,
+            (2, 1) => HT.HTBOTTOM,
+            (2, 2) => HT.HTBOTTOMRIGHT,
+            _ => HT.HTNOWHERE,
         };
-        return hitTests[uRow, uCol];
     }
 
     /// <summary>

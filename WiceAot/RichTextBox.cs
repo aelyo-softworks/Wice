@@ -129,7 +129,7 @@ public partial class RichTextBox : RenderVisual, IDisposable
                 return false;
 
             var pt = *(POINT*)lppt;
-            pt = new POINT(pt.x + arr.left, pt.y - arr.top);
+            pt = new POINT(pt.x + arr.left, pt.y + arr.top);
             pt = window.ClientToScreen(pt);
             *(POINT*)lppt = pt;
             return true;
@@ -658,7 +658,7 @@ public partial class RichTextBox : RenderVisual, IDisposable
         }
         else
         {
-            rc.Width = finalRect.Width;
+            rc.Width = Math.Max(0, finalRect.Width - rc.left);
         }
 
         if (padding.bottom.IsSet() && padding.bottom > 0)
@@ -667,7 +667,7 @@ public partial class RichTextBox : RenderVisual, IDisposable
         }
         else
         {
-            rc.Height = finalRect.Height;
+            rc.Height = Math.Max(0, finalRect.Height - rc.top);
         }
 
         return rc.ToRECT();

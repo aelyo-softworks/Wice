@@ -127,9 +127,30 @@ public class BitmapBrush : Brush
         else if (brush.BrushProperties.HasValue)
             return false;
 
+        if (ExtendModeX != brush.ExtendModeX ||
+            ExtendModeY != brush.ExtendModeY ||
+            Opacity != brush.Opacity ||
+            InterpolationMode != brush.InterpolationMode ||
+            !Nullable.Equals(Transform, brush.Transform))
+            return false;
+
         return true;
     }
 
     /// <inheritdoc/>
-    public override int GetHashCode() => Bitmap.GetHashCode() ^ BitmapBrushProperties.GetHashCode() ^ BrushProperties.GetHashCode();
+    public override int GetHashCode()
+    {
+        unchecked
+        {
+            var hash = Bitmap.GetHashCode();
+            hash = (hash * 397) ^ BitmapBrushProperties.GetHashCode();
+            hash = (hash * 397) ^ BrushProperties.GetHashCode();
+            hash = (hash * 397) ^ ExtendModeX.GetHashCode();
+            hash = (hash * 397) ^ ExtendModeY.GetHashCode();
+            hash = (hash * 397) ^ Opacity.GetHashCode();
+            hash = (hash * 397) ^ InterpolationMode.GetHashCode();
+            hash = (hash * 397) ^ Transform.GetHashCode();
+            return hash;
+        }
+    }
 }

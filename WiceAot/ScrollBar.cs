@@ -206,6 +206,10 @@ public abstract class ScrollBar : Dock
         }
     }
 
+    private bool? _lastRenderedOverlay;
+    private D3DCOLORVALUE _lastBgColor;
+    private D3DCOLORVALUE _lastThumbColor;
+
     /// <inheritdoc/>
     protected override void OnRendered(object? sender, EventArgs e)
     {
@@ -215,10 +219,21 @@ public abstract class ScrollBar : Dock
             return;
 
         var theme = GetWindowTheme();
-        if (IsOverlay)
+        var overlay = IsOverlay;
+        var bgColor = overlay ? D3DCOLORVALUE.Transparent : theme.ScrollBarBackgroundColor;
+        var thumbColor = overlay ? theme.ScrollBarOverlayThumbColor : theme.ScrollBarThumbColor;
+
+        if (_lastRenderedOverlay == overlay && _lastBgColor == bgColor && _lastThumbColor == thumbColor && RenderBrush != null && Thumb.RenderBrush != null)
+            return;
+
+        _lastRenderedOverlay = overlay;
+        _lastBgColor = bgColor;
+        _lastThumbColor = thumbColor;
+
+        if (overlay)
         {
-            RenderBrush = compositor.CreateColorBrush(D3DCOLORVALUE.Transparent.ToColor());
-            Thumb.RenderBrush = compositor.CreateColorBrush(theme.ScrollBarOverlayThumbColor.ToColor());
+            RenderBrush = compositor.CreateColorBrush(bgColor.ToColor());
+            Thumb.RenderBrush = compositor.CreateColorBrush(thumbColor.ToColor());
             if (Thumb is RoundedRectangle rr)
             {
                 rr.CornerRadius = new Vector2(theme.ScrollBarOverlayCornerRadius);
@@ -229,8 +244,8 @@ public abstract class ScrollBar : Dock
         }
         else
         {
-            RenderBrush = compositor.CreateColorBrush(theme.ScrollBarBackgroundColor.ToColor());
-            Thumb.RenderBrush = compositor.CreateColorBrush(theme.ScrollBarThumbColor.ToColor());
+            RenderBrush = compositor.CreateColorBrush(bgColor.ToColor());
+            Thumb.RenderBrush = compositor.CreateColorBrush(thumbColor.ToColor());
 
             if (Thumb is RoundedRectangle rr)
             {

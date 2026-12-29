@@ -116,7 +116,7 @@ public partial class Visual : BaseObject
     /// <summary>
     /// Outer margin (thickness) applied around the content. Triggers a measure pass when changed.
     /// </summary>
-    public static VisualProperty MarginProperty { get; } = VisualProperty.Add(typeof(Visual), nameof(Margin), VisualPropertyInvalidateModes.Measure, new D2D_RECT_F());
+    public static VisualProperty MarginProperty { get; } = VisualProperty.Add(typeof(Visual), nameof(Margin), VisualPropertyInvalidateModes.ParentMeasure, new D2D_RECT_F());
 
     /// <summary>
     /// Inner padding (thickness) applied inside the content. Triggers a measure pass when changed.
@@ -745,24 +745,52 @@ public partial class Visual : BaseObject
         return window.Theme;
     }
 
+    private bool _hasExplicitChildZIndex;
+
     private void ResetViewOrders()
     {
         var w = Window;
         if (w == null)
             return;
 
-        // we need view order for global hit/mouse/key testing
-        // note we recompute the whole thing from the top here while this could maybe be optimized
-        w.ResetViewOrders(0);
+        // Defer tree-wide view order recomputation until ViewOrder is actually read.
+        w._viewOrdersDirty = true;
     }
 
-    private int ResetViewOrders(int viewOrder)
+    internal int ResetViewOrders(int viewOrder)
     {
         _viewOrder = viewOrder;
-        foreach (var child in Children.OrderBy(c => c.ZIndexOrDefault))
+        var count = Children.Count;
+        if (count == 0)
+            return viewOrder;
+
+        if (!_hasExplicitChildZIndex)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                viewOrder++;
+                viewOrder = Children[i].ResetViewOrders(viewOrder);
+            }
+            return viewOrder;
+        }
+
+        var ordered = new (Visual Child, int Z, int Index)[count];
+        for (var i = 0; i < count; i++)
+        {
+            var child = Children[i];
+            ordered[i] = (child, child.ZIndex ?? i, i);
+        }
+
+        Array.Sort(ordered, static (a, b) =>
+        {
+            var cmp = a.Z.CompareTo(b.Z);
+            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+        });
+
+        for (var i = 0; i < count; i++)
         {
             viewOrder++;
-            viewOrder = child.ResetViewOrders(viewOrder);
+            viewOrder = ordered[i].Child.ResetViewOrders(viewOrder);
         }
         return viewOrder;
     }
@@ -780,7 +808,14 @@ public partial class Visual : BaseObject
     /// Gets the global view order index used for hit-testing and input routing.
     /// </summary>
     [Category(CategoryLayout)]
-    public int ViewOrder => _viewOrder;
+    public int ViewOrder
+    {
+        get
+        {
+            Window?.EnsureViewOrders();
+            return _viewOrder;
+        }
+    }
 
     /// <summary>
     /// Gets the depth level of this visual in the visual tree (root window = 0).
@@ -2754,6 +2789,15 @@ public partial class Visual : BaseObject
             Window?.UpdateCursor();
         }
 
+        if (property == ZIndexProperty)
+        {
+            if (Parent != null && ZIndex.HasValue)
+            {
+                Parent._hasExplicitChildZIndex = true;
+            }
+            ResetViewOrders();
+        }
+
         if (im != VisualPropertyInvalidateModes.None)
         {
             Invalidate(im, new PropertyInvalidateReason(property));
@@ -2847,7 +2891,7 @@ public partial class Visual : BaseObject
                     item.Level = this is Window ? 0 : 1;
                     item.ClearViewOrders();
                     OnChildRemoved(this, new ValueEventArgs<Visual>(item));
-                    item.Invalidate(VisualPropertyInvalidateModes.ParentMeasure, new CollectionChangedInvalidateReason(GetType(), item.GetType(), e.Action));
+                    Invalidate(VisualPropertyInvalidateModes.Measure, new CollectionChangedInvalidateReason(GetType(), item.GetType(), e.Action));
                     item.OnDetachedFromParent(this, EventArgs.Empty);
                 }
 
@@ -2855,6 +2899,10 @@ public partial class Visual : BaseObject
                 {
                     add();
                 }
+                break;
+
+            case NotifyCollectionChangedAction.Reset:
+                Invalidate(VisualPropertyInvalidateModes.Measure, new CollectionChangedInvalidateReason(GetType(), typeof(Visual), e.Action));
                 break;
 
             case NotifyCollectionChangedAction.Add:
@@ -2878,6 +2926,11 @@ public partial class Visual : BaseObject
                 if (AllParents.Contains(item))
                     throw new WiceException("0022: Cannot add item '" + item.Name + "' of type " + item.GetType().Name + " to parent '" + Name + "' of type '" + GetType().Name + "' as it would create a parenting cycle.");
 
+                if (item.ZIndex.HasValue)
+                {
+                    _hasExplicitChildZIndex = true;
+                }
+
                 item.Parent = this;
                 item.Level = Level + 1;
                 item.ResetViewOrders();
@@ -2888,20 +2941,31 @@ public partial class Visual : BaseObject
         }
     }
 
-    private IEnumerable<Visual> SiblingsWithVisual
+    private List<(Visual Child, int Z)> GetOrderedSiblingsWithVisual()
     {
-        get
-        {
-            var children = Parent?.Children;
-            if (children == null)
-                return [];
+        var children = Parent?.Children;
+        if (children == null || children.Count <= 1)
+            return [];
 
-            return children.Where(c => c != this && c.CompositionVisual != null).OrderBy(c => c.ZIndexOrDefault);
+        var list = new List<(Visual Child, int Z)>(children.Count - 1);
+        for (var i = 0; i < children.Count; i++)
+        {
+            var c = children[i];
+            if (c != this && c.CompositionVisual != null)
+            {
+                list.Add((c, c.ZIndex ?? i));
+            }
         }
+
+        list.Sort(static (a, b) => a.Z.CompareTo(b.Z));
+        return list;
     }
 
     private void EnsureZIndex()
     {
+        if (!ZIndex.HasValue && Parent != null && !Parent._hasExplicitChildZIndex)
+            return;
+
         if (_lastZIndex == ZIndexOrDefault)
             return;
 
@@ -2920,7 +2984,8 @@ public partial class Visual : BaseObject
     /// </summary>
     protected virtual void InsertCompositionVisual()
     {
-        var pcv = Parent?.CompositionVisual;
+        var parent = Parent;
+        var pcv = parent?.CompositionVisual;
         if (pcv == null)
             return;
 
@@ -2928,23 +2993,48 @@ public partial class Visual : BaseObject
         if (cv == null)
             return;
 
+        // O(1) fast path for appending children when no explicit ZIndex is used on this parent.
+        var explicitZ = ZIndex;
+        if (!explicitZ.HasValue && !parent!._hasExplicitChildZIndex)
+        {
+            var children = parent.Children;
+            var count = children.Count;
+            if (count > 0 && ReferenceEquals(children[count - 1], this))
+            {
+                _lastZIndex = count - 1;
+                pcv.Children.InsertAtTop(cv);
+                return;
+            }
+
+            var idx = children.IndexOf(this);
+            _lastZIndex = idx >= 0 ? idx : null;
+            for (var i = idx - 1; i >= 0; i--)
+            {
+                var prevCv = children[i].CompositionVisual;
+                if (prevCv != null)
+                {
+                    pcv.Children.InsertAbove(cv, prevCv);
+                    return;
+                }
+            }
+
+            pcv.Children.InsertAtBottom(cv);
+            return;
+        }
+
         // order is
         // 1) negative zindex values
         // 2) null zindex values
         // 3) positive zindex values
-        // examples:
-        // -10, -1, null, null, 12, 29
-        // -2, -1, null, null
-        // null, 1, 2
-
         var zindex = ZIndexOrDefault;
         _lastZIndex = zindex;
+        var siblings = GetOrderedSiblingsWithVisual();
         if (zindex < 0)
         {
-            foreach (var child in SiblingsWithVisual)
+            for (var i = 0; i < siblings.Count; i++)
             {
-                var cz = child.ZIndexOrDefault;
-                if (!cz.HasValue || cz.Value >= 0 || cz.Value > zindex)
+                var (child, cz) = siblings[i];
+                if (cz >= 0 || cz > zindex)
                 {
                     pcv.Children.InsertBelow(cv, child.CompositionVisual);
                     return;
@@ -2958,11 +3048,10 @@ public partial class Visual : BaseObject
         ContainerVisual? last = null;
         if (!zindex.HasValue)
         {
-            // get last null or first positive
-            foreach (var child in SiblingsWithVisual)
+            for (var i = 0; i < siblings.Count; i++)
             {
-                var cz = child.ZIndexOrDefault;
-                if (!cz.HasValue || cz.Value < 0)
+                var (child, cz) = siblings[i];
+                if (cz < 0)
                 {
                     last = child.CompositionVisual;
                     continue;
@@ -2972,10 +3061,10 @@ public partial class Visual : BaseObject
         }
         else
         {
-            foreach (var child in SiblingsWithVisual)
+            for (var i = 0; i < siblings.Count; i++)
             {
-                var cz = child.ZIndexOrDefault;
-                if (!cz.HasValue || cz.Value < 0 || cz.Value <= zindex)
+                var (child, cz) = siblings[i];
+                if (cz < 0 || cz <= zindex)
                 {
                     last = child.CompositionVisual;
                     continue;
@@ -2992,7 +3081,6 @@ public partial class Visual : BaseObject
         {
             pcv.Children.InsertAtTop(cv);
         }
-        return;
     }
 
     /// <summary>
@@ -3384,7 +3472,21 @@ public partial class Visual : BaseObject
                 }
             }
 
-            cv.Clip = clip ?? Compositor?.CreateInsetClip(); // 0,0,0,0
+            if (clip != null)
+            {
+                cv.Clip = clip;
+            }
+            else if (ClipChildren)
+            {
+                if (cv.Clip is not InsetClip existing || existing.LeftInset != 0 || existing.TopInset != 0 || existing.RightInset != 0 || existing.BottomInset != 0)
+                {
+                    cv.Clip = Compositor?.CreateInsetClip(); // 0,0,0,0
+                }
+            }
+            else if (cv.Clip != null)
+            {
+                cv.Clip = null;
+            }
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.ZIndex))
@@ -3413,10 +3515,7 @@ public partial class Visual : BaseObject
         var tm = RenderTransformMatrix;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.TransformMatrix))
         {
-            if (tm.HasValue)
-            {
-                cv.TransformMatrix = tm.Value;
-            }
+            cv.TransformMatrix = tm ?? Matrix4x4.Identity;
         }
 
         // get bounds
@@ -3432,10 +3531,14 @@ public partial class Visual : BaseObject
                 renderBounds = renderBounds.TransformToBounds(ref tx);
             }
 
-            if (cv.Offset.X != 0 || cv.Offset.Y != 0)
+            var renderOffset = RenderOffset;
+            if (renderOffset.X != 0 || renderOffset.Y != 0)
             {
-                var tx = Matrix4x4.CreateTranslation(cv.Offset);
-                renderBounds = renderBounds.TransformToBounds(ref tx);
+                renderBounds = new D2D_RECT_F(
+                    renderBounds.left + renderOffset.X,
+                    renderBounds.top + renderOffset.Y,
+                    renderBounds.right + renderOffset.X,
+                    renderBounds.bottom + renderOffset.Y);
             }
 
             if (cv.RotationAngle != 0)

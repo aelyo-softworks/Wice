@@ -98,12 +98,14 @@ public partial class Grid : Visual
             {
                 Add(new GridRow());
             }
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
 
         protected override void ProtectedAdd(GridRow item, bool checkMaxChildrenCount)
         {
             base.ProtectedAdd(item, checkMaxChildrenCount);
             item.Parent = _grid;
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
 
         protected override void ProtectedInsert(int index, GridRow item)
@@ -118,6 +120,7 @@ public partial class Grid : Visual
                     SetRow(child, childIndex + 1);
                 }
             }
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
     }
 
@@ -144,12 +147,14 @@ public partial class Grid : Visual
             {
                 Add(new GridColumn());
             }
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
 
         protected override void ProtectedAdd(GridColumn item, bool checkMaxChildrenCount)
         {
             base.ProtectedAdd(item, checkMaxChildrenCount);
             item.Parent = _grid;
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
 
         protected override void ProtectedInsert(int index, GridColumn item)
@@ -164,6 +169,7 @@ public partial class Grid : Visual
                     SetColumn(child, childIndex + 1);
                 }
             }
+            _grid.Invalidate(VisualPropertyInvalidateModes.Measure);
         }
     }
 
@@ -288,21 +294,39 @@ public partial class Grid : Visual
     /// <inheritdoc/>
     protected override D2D_SIZE_F MeasureCore(D2D_SIZE_F constraint)
     {
-        // reset all
-        foreach (var col in Columns)
+        var totalColStars = 0f;
+        var totalDefinedColSize = 0f;
+        for (var i = 0; i < Columns.Count; i++)
         {
+            var col = Columns[i];
             col.FinalStartPosition = null;
             col.DesiredSize = null;
+            if (col.HasStarSize)
+            {
+                totalColStars += col.Stars;
+            }
+            else if (col.HasDefinedSize)
+            {
+                totalDefinedColSize += col.Size;
+            }
         }
 
-        foreach (var row in Rows)
+        var totalRowStars = 0f;
+        var totalDefinedRowSize = 0f;
+        for (var i = 0; i < Rows.Count; i++)
         {
+            var row = Rows[i];
             row.FinalStartPosition = null;
             row.DesiredSize = null;
+            if (row.HasStarSize)
+            {
+                totalRowStars += row.Stars;
+            }
+            else if (row.HasDefinedSize)
+            {
+                totalDefinedRowSize += row.Size;
+            }
         }
-
-        var totalColStars = Columns.Where(d => d.HasStarSize).Sum(d => d.Stars);
-        var totalRowStars = Rows.Where(d => d.HasStarSize).Sum(d => d.Stars);
 
         _childrenByDimensions = [];
         var spannedCols = new List<(GridDimension[] dimensions, float size)>();
@@ -310,12 +334,16 @@ public partial class Grid : Visual
 
         // measure children & build dic dim => children
         var children = VisibleChildren.ToArray();
-        foreach (var child in children.Where(c => c.Parent != null))
+        foreach (var child in children)
         {
+            if (child.Parent == null)
+                continue;
+
             var gs = GridSet.Get(this, child);
 
-            foreach (var col in gs.GetCols(this))
+            for (var c = gs.ColIndex; c <= gs.LastColIndex; c++)
             {
+                var col = Columns[c];
                 if (!_childrenByDimensions.TryGetValue(col, out var list))
                 {
                     list = [];
@@ -324,8 +352,9 @@ public partial class Grid : Visual
                 list.Add(child);
             }
 
-            foreach (var row in gs.GetRows(this))
+            for (var r = gs.RowIndex; r <= gs.LastRowIndex; r++)
             {
+                var row = Rows[r];
                 if (!_childrenByDimensions.TryGetValue(row, out var list))
                 {
                     list = [];
@@ -340,7 +369,7 @@ public partial class Grid : Visual
 
             if (!cw.HasValue && childConstraint.width.IsSet())
             {
-                var outw = gs.GetOutDefinedColSize(this);
+                var outw = gs.GetOutDefinedColSize(this, totalDefinedColSize);
                 if (outw > 0)
                 {
                     childConstraint.width = Math.Max(0, childConstraint.width - outw);
@@ -349,7 +378,7 @@ public partial class Grid : Visual
 
             if (!ch.HasValue && childConstraint.height.IsSet())
             {
-                var outh = gs.GetOutDefinedRowSize(this);
+                var outh = gs.GetOutDefinedRowSize(this, totalDefinedRowSize);
                 if (outh > 0)
                 {
                     childConstraint.height = Math.Max(0, childConstraint.height - outh);
@@ -588,9 +617,8 @@ public partial class Grid : Visual
                 }
                 else
                 {
-                    // find out the max size for each col and apply to others
-                    var max = 0f;
-                    var starsForMax = 0f;
+                    // find out the max per-star unit size across star cols and apply proportionally
+                    var maxUnit = 0f;
                     foreach (var col in starCols)
                     {
                         if (!_childrenByDimensions.TryGetValue(col, out var list))
@@ -601,17 +629,16 @@ public partial class Grid : Visual
                             col.DesiredSize = Math.Max(col.DesiredSize!.Value, child.DesiredSize.width);
                         }
 
-                        if (col.DesiredSize!.Value > max)
+                        if (col.Stars > 0)
                         {
-                            max = col.DesiredSize.Value;
-                            starsForMax = col.Stars;
+                            maxUnit = Math.Max(maxUnit, col.DesiredSize!.Value / col.Stars);
                         }
                     }
 
-                    // we may have max = 0 here (ex: star cols w/o children)
+                    // we may have maxUnit = 0 here (ex: star cols w/o children)
                     foreach (var col in starCols)
                     {
-                        col.DesiredSize = starsForMax != 0 ? max * col.Stars / starsForMax : 0;
+                        col.DesiredSize = maxUnit * col.Stars;
                     }
                 }
             }
@@ -651,9 +678,8 @@ public partial class Grid : Visual
                 }
                 else
                 {
-                    // find out the max size for each row and apply to others
-                    var max = 0f;
-                    var starsForMax = 0f;
+                    // find out the max per-star unit size across all star rows so every star row fits its children
+                    var maxUnit = 0f;
                     foreach (var row in starRows)
                     {
                         if (!_childrenByDimensions.TryGetValue(row, out var list))
@@ -664,17 +690,16 @@ public partial class Grid : Visual
                             row.DesiredSize = Math.Max(row.DesiredSize!.Value, child.DesiredSize.height);
                         }
 
-                        if (row.DesiredSize!.Value > max)
+                        if (row.Stars > 0)
                         {
-                            max = row.DesiredSize.Value;
-                            starsForMax = row.Stars;
+                            maxUnit = Math.Max(maxUnit, row.DesiredSize!.Value / row.Stars);
                         }
                     }
 
-                    // we may have max = 0 here (star rows w/o children)
+                    // we may have maxUnit = 0 here (star rows w/o children)
                     foreach (var row in starRows)
                     {
-                        row.DesiredSize = starsForMax != 0 ? max * row.Stars / starsForMax : 0;
+                        row.DesiredSize = maxUnit * row.Stars;
                     }
                 }
             }
@@ -846,25 +871,26 @@ public partial class Grid : Visual
         return Rows[index];
     }
 
-    private sealed class GridSet
+    private struct GridSet
     {
         public int ColIndex;
         public int ColSpan;
         public int RowIndex;
         public int RowSpan;
-        public int LastColIndex => ColIndex + ColSpan - 1;
-        public int LastRowIndex => RowIndex + RowSpan - 1;
+        public readonly int LastColIndex => ColIndex + ColSpan - 1;
+        public readonly int LastRowIndex => RowIndex + RowSpan - 1;
         public GridColumn? Col;
         public GridRow? Row;
         public GridColumn? LastCol;
         public GridRow? LastRow;
 
-        public float? GetMaxWidth(Grid grid, float totalColStars, float widthForStars)
+        public readonly float? GetMaxWidth(Grid grid, float totalColStars, float widthForStars)
         {
             var max = 0f;
             var totalStars = 0f;
-            foreach (var col in GetCols(grid))
+            for (var i = ColIndex; i <= LastColIndex; i++)
             {
+                var col = grid.Columns[i];
                 if (col.HasAutoSize)
                     return null;
 
@@ -885,12 +911,13 @@ public partial class Grid : Visual
             return max;
         }
 
-        public float? GetMaxHeight(Grid grid, float totalRowStars, float heightForStars)
+        public readonly float? GetMaxHeight(Grid grid, float totalRowStars, float heightForStars)
         {
             var max = 0f;
             var totalStars = 0f;
-            foreach (var row in GetRows(grid))
+            for (var i = RowIndex; i <= LastRowIndex; i++)
             {
+                var row = grid.Rows[i];
                 if (row.HasAutoSize)
                     return null;
 
@@ -911,11 +938,12 @@ public partial class Grid : Visual
             return max;
         }
 
-        public float? GetDefinedColSize(Grid grid)
+        public readonly float? GetDefinedColSize(Grid grid)
         {
             var sum = 0f;
-            foreach (var col in GetCols(grid))
+            for (var i = ColIndex; i <= LastColIndex; i++)
             {
+                var col = grid.Columns[i];
                 if (!col.HasDefinedSize)
                     return null;
 
@@ -924,45 +952,40 @@ public partial class Grid : Visual
             return sum;
         }
 
-        public float GetOutDefinedRowSize(Grid grid)
+        public readonly float GetOutDefinedRowSize(Grid grid, float totalDefinedRowSize)
         {
-            var sum = 0f;
-            var thisRows = new HashSet<GridRow>(GetRows(grid));
-            foreach (var row in grid.Rows)
+            var inSum = 0f;
+            for (var i = RowIndex; i <= LastRowIndex; i++)
             {
-                if (thisRows.Contains(row))
-                    continue;
-
+                var row = grid.Rows[i];
                 if (row.HasDefinedSize)
                 {
-                    sum += row.Size;
+                    inSum += row.Size;
                 }
             }
-            return sum;
+            return Math.Max(0, totalDefinedRowSize - inSum);
         }
 
-        public float GetOutDefinedColSize(Grid grid)
+        public readonly float GetOutDefinedColSize(Grid grid, float totalDefinedColSize)
         {
-            var sum = 0f;
-            var thisCols = new HashSet<GridColumn>(GetCols(grid));
-            foreach (var col in grid.Columns)
+            var inSum = 0f;
+            for (var i = ColIndex; i <= LastColIndex; i++)
             {
-                if (thisCols.Contains(col))
-                    continue;
-
+                var col = grid.Columns[i];
                 if (col.HasDefinedSize)
                 {
-                    sum += col.Size;
+                    inSum += col.Size;
                 }
             }
-            return sum;
+            return Math.Max(0, totalDefinedColSize - inSum);
         }
 
-        public float? GetDefinedRowSize(Grid grid)
+        public readonly float? GetDefinedRowSize(Grid grid)
         {
             var sum = 0f;
-            foreach (var row in GetRows(grid))
+            for (var i = RowIndex; i <= LastRowIndex; i++)
             {
+                var row = grid.Rows[i];
                 if (!row.HasDefinedSize)
                     return null;
 
@@ -971,7 +994,7 @@ public partial class Grid : Visual
             return sum;
         }
 
-        public IEnumerable<GridColumn> GetCols(Grid grid)
+        public readonly IEnumerable<GridColumn> GetCols(Grid grid)
         {
             for (var i = ColIndex; i <= LastColIndex; i++)
             {
@@ -979,7 +1002,7 @@ public partial class Grid : Visual
             }
         }
 
-        public IEnumerable<GridRow> GetRows(Grid grid)
+        public readonly IEnumerable<GridRow> GetRows(Grid grid)
         {
             for (var i = RowIndex; i <= LastRowIndex; i++)
             {
@@ -987,38 +1010,30 @@ public partial class Grid : Visual
             }
         }
 
-        public override string ToString() => "C: " + ColIndex + (LastColIndex > ColIndex ? "-" + LastColIndex : null) + ",R: " + RowIndex + (LastRowIndex > RowIndex ? "-" + LastRowIndex : null);
+        public override readonly string ToString() => "C: " + ColIndex + (LastColIndex > ColIndex ? "-" + LastColIndex : null) + ",R: " + RowIndex + (LastRowIndex > RowIndex ? "-" + LastRowIndex : null);
 
         public static GridSet Get(Grid grid, Visual visual)
         {
+            var colIndex = Math.Max(0, Math.Min(grid.Columns.Count - 1, GetColumn(visual)));
+            var rowIndex = Math.Max(0, Math.Min(grid.Rows.Count - 1, GetRow(visual)));
+            var colSpan = GetColumnSpan(visual);
+            colSpan = colSpan == int.MaxValue
+                ? Math.Max(1, grid.Columns.Count - colIndex)
+                : Math.Max(1, Math.Min(grid.Columns.Count - colIndex, colSpan));
+            var rowSpan = GetRowSpan(visual);
+            rowSpan = rowSpan == int.MaxValue
+                ? Math.Max(1, grid.Rows.Count - rowIndex)
+                : Math.Max(1, Math.Min(grid.Rows.Count - rowIndex, rowSpan));
+
             var gs = new GridSet
             {
-                ColIndex = Math.Max(0, Math.Min(grid.Columns.Count - 1, GetColumn(visual)))
+                ColIndex = colIndex,
+                ColSpan = colSpan,
+                RowIndex = rowIndex,
+                RowSpan = rowSpan,
+                Col = grid.GetColumn(colIndex),
+                Row = grid.GetRow(rowIndex),
             };
-            gs.Col = grid.GetColumn(gs.ColIndex);
-            gs.RowIndex = Math.Max(0, Math.Min(grid.Rows.Count - 1, GetRow(visual)));
-            gs.Row = grid.GetRow(gs.RowIndex);
-            // note: col & rows can be hidden (but we have span, etc.)
-
-            gs.ColSpan = GetColumnSpan(visual);
-            if (gs.ColSpan == int.MaxValue)
-            {
-                gs.ColSpan = Math.Max(1, grid.Columns.Count - gs.ColIndex);
-            }
-            else
-            {
-                gs.ColSpan = Math.Max(1, Math.Min(grid.Columns.Count - gs.ColIndex, gs.ColSpan));
-            }
-
-            gs.RowSpan = GetRowSpan(visual);
-            if (gs.RowSpan == int.MaxValue)
-            {
-                gs.RowSpan = Math.Max(1, grid.Rows.Count - gs.RowIndex);
-            }
-            else
-            {
-                gs.RowSpan = Math.Max(1, Math.Min(grid.Rows.Count - gs.RowIndex, gs.RowSpan));
-            }
             gs.LastCol = grid.GetColumn(gs.LastColIndex);
             gs.LastRow = grid.GetRow(gs.LastRowIndex);
             return gs;

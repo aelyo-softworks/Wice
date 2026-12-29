@@ -678,6 +678,8 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         }
 
         if (property == FontSizeProperty || property == FontFamilyNameProperty || property == FontCollectionProperty ||
+            property == FontWeightProperty || property == FontStyleProperty || property == FontStretchProperty ||
+            property == FontFallbackProperty ||
             property == ParagraphAlignmentProperty || property == AlignmentProperty || property == FlowDirectionProperty ||
             property == ReadingDirectionProperty || property == WordWrappingProperty || property == TrimmingGranularityProperty ||
             property == PasswordCharProperty || property == IsLastLineWrappingEnabledProperty || property == LineSpacingProperty ||
@@ -1613,7 +1615,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                 break;
 
             case VIRTUAL_KEY.VK_Y:
-                if (control)
+                if (control && IsEditable)
                 {
                     Redo();
                     e.Handled = true;
@@ -1621,7 +1623,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                 break;
 
             case VIRTUAL_KEY.VK_Z:
-                if (control)
+                if (control && IsEditable)
                 {
                     Undo();
                     e.Handled = true;
@@ -1629,11 +1631,12 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                 break;
 
             case VIRTUAL_KEY.VK_TAB:
-                if (AcceptsTab && !control) // ctrl + tab is used to change focus
+                if (IsEditable && AcceptsTab && !control) // ctrl + tab is used to change focus
                 {
                     DeleteSelection();
-                    InsertTextAt(absolutePosition, "\t", _caretFormat);
-                    SetSelection(TextBoxSetSelection.AbsoluteLeading, absolutePosition + 1, false, false);
+                    var insertPos = _charPosition + _charPositionOffset;
+                    InsertTextAt(insertPos, "\t", _caretFormat);
+                    SetSelection(TextBoxSetSelection.AbsoluteLeading, insertPos + 1, false, false);
                     e.Handled = true;
                 }
                 break;
@@ -1661,8 +1664,9 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 
                     // Insert CR/LF pair
                     DeleteSelection();
-                    InsertTextAt(absolutePosition, Environment.NewLine, _caretFormat);
-                    SetSelection(TextBoxSetSelection.AbsoluteLeading, (uint)(absolutePosition + Environment.NewLine.Length), false, false);
+                    var insertPos = _charPosition + _charPositionOffset;
+                    InsertTextAt(insertPos, Environment.NewLine, _caretFormat);
+                    SetSelection(TextBoxSetSelection.AbsoluteLeading, (uint)(insertPos + Environment.NewLine.Length), false, false);
                     e.Handled = true;
                 }
                 break;
@@ -1958,10 +1962,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     }
 
     /// <summary>
-    /// Copies the current selection to the clipboard if non-empty.
+    /// Copies the current selection to the clipboard if non-empty. Disabled when <see cref="PasswordCharacter"/> is set.
     /// </summary>
     public virtual void CopyToClipboard()
     {
+        if (PasswordCharacter.HasValue)
+            return;
+
         var text = GetSelectionText();
         if (string.IsNullOrEmpty(text))
             return;
@@ -2040,6 +2047,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 
             oldLayout.Dispose();
             _layout = newLayout;
+            _text = PasswordCharacter.HasValue ? null : text;
         }
 
         SetText(text);
@@ -2079,6 +2087,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 
         oldLayout.Dispose();
         _layout = newLayout;
+        _text = PasswordCharacter.HasValue ? null : text;
         SetText(text);
     }
 
@@ -2369,7 +2378,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         var pos = e.GetPosition(this);
 
         var padding = Padding;
-        pos.y -= (int)padding.top;
+        pos.y -= (int)padding.top.ToZeroIfNotSet();
 
         // MirrorXCoordinate
         // On RTL builds, coordinates may need to be restored to or converted from Cartesian coordinates, where x increases positively to the right.
@@ -2377,11 +2386,11 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         if (style.HasFlag(WINDOW_EX_STYLE.WS_EX_LAYOUTRTL))
         {
             var rect = Window!.ClientRect;
-            pos.x = (int)(rect.right - pos.x - 1 - padding.right);
+            pos.x = (int)(rect.right - pos.x - 1 - padding.right.ToZeroIfNotSet());
         }
         else
         {
-            pos.x -= (int)padding.left;
+            pos.x -= (int)padding.left.ToZeroIfNotSet();
         }
 
         pos.x -= (int)_origin.x;
@@ -3137,14 +3146,14 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                 {
                     fontRanges.Ranges.Add(newFontRange);
                     changed = true;
-                    break;
+                    continue;
                 }
 
                 if (range.EndPosition < fontRanges.StartPosition)
                 {
                     fontRanges.Ranges.Insert(0, newFontRange);
                     changed = true;
-                    break;
+                    continue;
                 }
 
                 var currentRange = range;
@@ -3280,6 +3289,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         if (list != null)
         {
             _finalRanges = list;
+            Interlocked.Exchange(ref _layout, null)?.Dispose();
             Invalidate(VisualPropertyInvalidateModes.Measure, new InvalidateReason(GetType()));
         }
     }

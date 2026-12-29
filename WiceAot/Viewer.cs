@@ -99,7 +99,7 @@ public partial class Viewer : Visual, IOneChildParent
             {
                 _childOffsetLeft = value;
                 OnPropertyChanged();
-                Child?.Invalidate(VisualPropertyInvalidateModes.Measure);
+                Invalidate(VisualPropertyInvalidateModes.Arrange);
             }
         }
     }
@@ -119,7 +119,7 @@ public partial class Viewer : Visual, IOneChildParent
             {
                 _childOffsetTop = value;
                 OnPropertyChanged();
-                Child?.Invalidate(VisualPropertyInvalidateModes.Measure);
+                Invalidate(VisualPropertyInvalidateModes.Arrange);
             }
         }
     }

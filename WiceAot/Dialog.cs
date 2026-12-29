@@ -8,6 +8,7 @@ public partial class Dialog : Popup, IOneChildParent
     private object? _closeButtonClickHandler;
     private Visual? _overlay;
     private bool _shown;
+    private bool _closing;
 
     /// <summary>
     /// Occurs after the dialog has been closed and removed from the tree.
@@ -178,6 +179,10 @@ public partial class Dialog : Popup, IOneChildParent
     /// <param name="animate"><see langword="true"/> to play the close animation when a compositor is available; <see langword="false"/> to remove immediately.</param>
     public virtual void Close(bool animate)
     {
+        if (_closing)
+            return;
+
+        _closing = true;
         if (animate && Compositor != null)
         {
             Compositor.RunScopedBatch(AnimateRemove, () =>

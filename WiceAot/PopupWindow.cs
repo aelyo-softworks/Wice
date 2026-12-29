@@ -191,34 +191,91 @@ public partial class PopupWindow : Window
         return true;
     }
 
+    private Visual? _followedTarget;
+    private Window? _followedWindow;
+
     private void UnfollowTarget()
     {
-        var target = PlacementTarget;
-        if (target == null)
-            return;
-
-        target.Arranged -= OnTargetArranged;
-        target.DoWhenDetachingFromComposition(() =>
+        var target = _followedTarget;
+        if (target != null)
         {
-            target.Window?.Moved -= OnTargetWindowMoved;
-        });
+            target.Arranged -= OnTargetArranged;
+            target.AttachedToComposition -= OnTargetAttachedToComposition;
+            target.DetachingFromComposition -= OnTargetDetachingFromComposition;
+            _followedTarget = null;
+        }
+
+        var win = _followedWindow;
+        if (win != null)
+        {
+            win.Moved -= OnTargetWindowMoved;
+            _followedWindow = null;
+        }
     }
 
     private void FollowTarget()
     {
+        UnfollowTarget();
         var target = PlacementTarget;
         if (target == null)
             return;
 
+        _followedTarget = target;
         target.Arranged += OnTargetArranged;
-        target.DoWhenDetachingFromComposition(() =>
+        target.AttachedToComposition += OnTargetAttachedToComposition;
+        target.DetachingFromComposition += OnTargetDetachingFromComposition;
+        if (target.Window != null)
         {
-            target.Window?.Moved += OnTargetWindowMoved;
-        });
+            _followedWindow = target.Window;
+            _followedWindow.Moved += OnTargetWindowMoved;
+        }
     }
 
-    private void OnTargetArranged(object? sender, EventArgs e) => Invalidate(VisualPropertyInvalidateModes.Render, new InvalidateReason(GetType()));
-    private void OnTargetWindowMoved(object? sender, EventArgs e) => Invalidate(VisualPropertyInvalidateModes.Render, new InvalidateReason(GetType()));
+    private void OnTargetAttachedToComposition(object? sender, EventArgs e)
+    {
+        if (_followedWindow != null)
+        {
+            _followedWindow.Moved -= OnTargetWindowMoved;
+            _followedWindow = null;
+        }
+
+        var win = _followedTarget?.Window;
+        if (win != null)
+        {
+            _followedWindow = win;
+            win.Moved += OnTargetWindowMoved;
+        }
+    }
+
+    private void OnTargetDetachingFromComposition(object? sender, EventArgs e)
+    {
+        if (_followedWindow != null)
+        {
+            _followedWindow.Moved -= OnTargetWindowMoved;
+            _followedWindow = null;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void DestroyCore()
+    {
+        UnfollowTarget();
+        base.DestroyCore();
+    }
+
+    private void RepositionToPlacement()
+    {
+        var parameters = CreatePlacementParameters();
+        var pt = Place(parameters);
+        if (pt.IsSet)
+        {
+            var tp = pt.ToPOINT();
+            Move(tp.x, tp.y);
+        }
+    }
+
+    private void OnTargetArranged(object? sender, EventArgs e) => RepositionToPlacement();
+    private void OnTargetWindowMoved(object? sender, EventArgs e) => RepositionToPlacement();
 
     /// <summary>
     /// Creates the <see cref="PlacementParameters"/> snapshot used by <see cref="Place(PlacementParameters)"/>.
@@ -340,12 +397,12 @@ public partial class PopupWindow : Window
                     break;
 
                 case PlacementMode.OuterLeftBottomCorner:
-                    left = rightBottom.x;
+                    left = leftTop.x - visualBounds.Width;
                     top = rightBottom.y;
                     break;
 
                 case PlacementMode.OuterRightBottomCorner:
-                    left = leftTop.x - visualBounds.Width;
+                    left = rightBottom.x;
                     top = rightBottom.y;
                     break;
 

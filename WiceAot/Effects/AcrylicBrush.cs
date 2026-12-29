@@ -173,30 +173,52 @@ public static class AcrylicBrush
         return color;
     }
 
+    private static readonly ConditionalWeakTable<CompositionGraphicsDevice, CompositionDrawingSurface> _noiseSurfaces = new();
+    private static readonly ConditionalWeakTable<Compositor, ConcurrentDictionary<int, CompositionEffectFactory>> _effectFactories = new();
+
+    private static CompositionDrawingSurface GetOrCreateNoiseSurface(CompositionGraphicsDevice device)
+    {
+        return _noiseSurfaces.GetValue(device, static dev =>
+        {
+            const string name = "NoiseAsset_256X256.png";
+            using var im = ResourcesUtilities.GetWicBitmapSource(Assembly.GetExecutingAssembly(), n => n.EndsWith(name));
+            if (im == null)
+                throw new WiceException("0025: Cannot find embedded noise resource '" + name + "'.");
+
+            var noiseDrawingSurface = dev.CreateDrawingSurface(im.GetWinSize(), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
+            using var interop = noiseDrawingSurface.AsComObject<ICompositionDrawingSurfaceInterop>()!;
+            try
+            {
+                using var dc = interop.BeginDraw();
+                dc.Clear(D3DCOLORVALUE.Transparent);
+                using var bmp = dc.CreateBitmapFromWicBitmap(im);
+                dc.DrawBitmap(bmp);
+            }
+            finally
+            {
+                interop.EndDraw();
+            }
+            return noiseDrawingSurface;
+        });
+    }
+
     private static CompositionSurfaceBrush CreateNoiseBrush(CompositionGraphicsDevice device)
     {
         Wice.Utilities.ExceptionExtensions.ThrowIfNull(device, nameof(device));
 
-        const string name = "NoiseAsset_256X256.png";
-
-        using var im = ResourcesUtilities.GetWicBitmapSource(Assembly.GetExecutingAssembly(), n => n.EndsWith(name));
-        if (im == null)
-            throw new WiceException("0025: Cannot find embedded noise resource '" + name + "'.");
-
-        var noiseDrawingSurface = device.CreateDrawingSurface(im.GetWinSize(), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
-        using var interop = noiseDrawingSurface.AsComObject<ICompositionDrawingSurfaceInterop>();
+        var noiseDrawingSurface = GetOrCreateNoiseSurface(device);
+        CompositionSurfaceBrush brush;
         try
         {
-            using var dc = interop.BeginDraw();
-            dc.Clear(D3DCOLORVALUE.Transparent);
-            using var bmp = dc.CreateBitmapFromWicBitmap(im);
-            dc.DrawBitmap(bmp);
+            brush = device.Compositor.CreateSurfaceBrush(noiseDrawingSurface);
         }
-        finally
+        catch (ObjectDisposedException)
         {
-            interop.EndDraw();
+            _noiseSurfaces.Remove(device);
+            noiseDrawingSurface = GetOrCreateNoiseSurface(device);
+            brush = device.Compositor.CreateSurfaceBrush(noiseDrawingSurface);
         }
-        var brush = device.Compositor.CreateSurfaceBrush(noiseDrawingSurface);
+
         brush.Stretch = CompositionStretch.None;
         brush.HorizontalAlignmentRatio = 0;
         brush.VerticalAlignmentRatio = 0;
@@ -292,8 +314,20 @@ public static class AcrylicBrush
     {
         Wice.Utilities.ExceptionExtensions.ThrowIfNull(compositor, nameof(compositor));
 
-        using var effectFactory = CreateAcrylicBrushCompositionEffectFactory(compositor, initialTintColor, initialLuminosityColor, useLegacyEffect, useWindowsAcrylic);
-        var acrylicBrush = effectFactory.CreateBrush();
+        var factories = _effectFactories.GetValue(compositor, static _ => new ConcurrentDictionary<int, CompositionEffectFactory>());
+        var factoryKey = (useLegacyEffect ? 1 : 0) | (useWindowsAcrylic ? 2 : 0);
+        CompositionEffectBrush acrylicBrush;
+        try
+        {
+            var effectFactory = factories.GetOrAdd(factoryKey, _ => CreateAcrylicBrushCompositionEffectFactory(compositor, initialTintColor, initialLuminosityColor, useLegacyEffect, useWindowsAcrylic));
+            acrylicBrush = effectFactory.CreateBrush();
+        }
+        catch (ObjectDisposedException)
+        {
+            factories.TryRemove(factoryKey, out _);
+            var effectFactory = factories.GetOrAdd(factoryKey, _ => CreateAcrylicBrushCompositionEffectFactory(compositor, initialTintColor, initialLuminosityColor, useLegacyEffect, useWindowsAcrylic));
+            acrylicBrush = effectFactory.CreateBrush();
+        }
 
         if (useWindowsAcrylic)
         {

@@ -20,6 +20,7 @@ public partial class MediaPlayer : Visual, IDisposable
 
     private Windows.Media.Playback.MediaPlayer? _player = new() { AutoPlay = true, IsLoopingEnabled = true };
     private MediaPlayerSurface? _surface;
+    private D2D_SIZE_F _lastSurfaceSize;
 
     /// <summary>
     /// Gets or sets the URI of the source from which the layout is loaded.
@@ -65,13 +66,25 @@ public partial class MediaPlayer : Visual, IDisposable
         base.Render();
         if (CompositionVisual is SpriteVisual spriteVisual && _player != null)
         {
-            spriteVisual.Brush?.Dispose();
-            _surface?.Dispose();
             var size = ArrangedRect.Size;
-            _player.SetSurfaceSize(new Size(size.width, size.height));
-            _surface = _player.GetSurface(Compositor);
-            var brush = Compositor!.CreateSurfaceBrush(_surface.CompositionSurface);
-            spriteVisual.Brush = brush;
+            if (size.width <= 0 || size.height <= 0)
+                return;
+
+            var sizeChanged = size != _lastSurfaceSize;
+            if (sizeChanged || _surface == null || spriteVisual.Brush == null)
+            {
+                _player.SetSurfaceSize(new Size(size.width, size.height));
+                _lastSurfaceSize = size;
+
+                if (_surface == null || spriteVisual.Brush == null)
+                {
+                    spriteVisual.Brush?.Dispose();
+                    _surface?.Dispose();
+                    _surface = _player.GetSurface(Compositor);
+                    var brush = Compositor!.CreateSurfaceBrush(_surface.CompositionSurface);
+                    spriteVisual.Brush = brush;
+                }
+            }
         }
     }
 

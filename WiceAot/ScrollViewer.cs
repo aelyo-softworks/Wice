@@ -197,7 +197,7 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 return 1;
 
             var vrc = Viewer.ArrangedRect;
-            if (vrc.Width == 0)
+            if (vrc.Height == 0)
                 return 1;
 
             var crc = child.ArrangedRect;
@@ -454,6 +454,7 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 break;
 
             case ScrollBarVisibility.Disabled:
+                IsVerticalScrollBarVisible = false;
                 break;
 
             case ScrollBarVisibility.Auto:
@@ -485,6 +486,7 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 break;
 
             case ScrollBarVisibility.Disabled:
+                IsHorizontalScrollBarVisible = false;
                 break;
 
             case ScrollBarVisibility.Auto:
@@ -537,7 +539,7 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                         }
                     }
 
-                    VerticalMaxOffset = childSize.height - viewerSize.height;
+                    VerticalMaxOffset = Math.Max(0, childSize.height - viewerSize.height);
 
                     var offset = -childRect.top;
                     offset = Math.Max(0, offset);
@@ -549,8 +551,14 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 }
             }
         }
+        else if (vv == ScrollBarVisibility.Hidden)
+        {
+            VerticalMaxOffset = Math.Max(0, childSize.height - viewerSize.height);
+            VerticalOffset = Math.Max(0, Math.Min(VerticalMaxOffset, VerticalOffset));
+        }
         else
         {
+            VerticalMaxOffset = 0;
             Viewer.ChildOffsetTop = 0;
         }
 
@@ -586,7 +594,7 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                         }
                     }
 
-                    HorizontalMaxOffset = childSize.width - viewerSize.width;
+                    HorizontalMaxOffset = Math.Max(0, childSize.width - viewerSize.width);
 
                     var offset = -childRect.left;
                     offset = Math.Max(0, offset);
@@ -598,8 +606,14 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 }
             }
         }
+        else if (hv == ScrollBarVisibility.Hidden)
+        {
+            HorizontalMaxOffset = Math.Max(0, childSize.width - viewerSize.width);
+            HorizontalOffset = Math.Max(0, Math.Min(HorizontalMaxOffset, HorizontalOffset));
+        }
         else
         {
+            HorizontalMaxOffset = 0;
             Viewer.ChildOffsetLeft = 0;
         }
 
@@ -694,19 +708,23 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
     /// <inheritdoc/>
     protected override void OnMouseWheel(object? sender, MouseWheelEventArgs e)
     {
-        float offset;
-        if (NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_SHIFT))
+        var horizontal = NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_CONTROL);
+        var page = NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_SHIFT);
+        float step;
+        if (horizontal)
         {
-            offset = e.Delta * VerticalScrollBar.Thumb.ArrangedRect.Height;
+            step = page ? (Viewer.ArrangedRect.IsValid ? Viewer.ArrangedRect.Width : HorizontalLineSize) : HorizontalLineSize;
         }
         else
         {
-            offset = e.Delta * VerticalLineSize;
+            step = page ? (Viewer.ArrangedRect.IsValid ? Viewer.ArrangedRect.Height : VerticalLineSize) : VerticalLineSize;
         }
+
+        var offset = e.Delta * step;
         if (offset == 0)
             return;
 
-        if (NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_CONTROL))
+        if (horizontal)
         {
             HorizontalOffset -= offset;
         }
@@ -741,24 +759,24 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
     public virtual void LineRight() => HorizontalOffset += HorizontalLineSize;
 
     /// <summary>
-    /// Scrolls down by one page, using the current vertical thumb height as the page size.
+    /// Scrolls down by one page (viewport height).
     /// </summary>
-    public virtual void PageDown() => VerticalOffset += VerticalScrollBar.Thumb.ArrangedRect.Height;
+    public virtual void PageDown() => VerticalOffset += Viewer.ArrangedRect.IsValid && Viewer.ArrangedRect.Height > 0 ? Viewer.ArrangedRect.Height : VerticalLineSize;
 
     /// <summary>
-    /// Scrolls up by one page, using the current vertical thumb height as the page size.
+    /// Scrolls up by one page (viewport height).
     /// </summary>
-    public virtual void PageUp() => VerticalOffset -= VerticalScrollBar.Thumb.ArrangedRect.Height;
+    public virtual void PageUp() => VerticalOffset -= Viewer.ArrangedRect.IsValid && Viewer.ArrangedRect.Height > 0 ? Viewer.ArrangedRect.Height : VerticalLineSize;
 
     /// <summary>
-    /// Scrolls left by one page, using the current horizontal thumb width as the page size.
+    /// Scrolls left by one page (viewport width).
     /// </summary>
-    public virtual void PageLeft() => HorizontalOffset -= HorizontalScrollBar.Thumb.ArrangedRect.Width;
+    public virtual void PageLeft() => HorizontalOffset -= Viewer.ArrangedRect.IsValid && Viewer.ArrangedRect.Width > 0 ? Viewer.ArrangedRect.Width : HorizontalLineSize;
 
     /// <summary>
-    /// Scrolls right by one page, using the current horizontal thumb width as the page size.
+    /// Scrolls right by one page (viewport width).
     /// </summary>
-    public virtual void PageRight() => HorizontalOffset += HorizontalScrollBar.Thumb.ArrangedRect.Width;
+    public virtual void PageRight() => HorizontalOffset += Viewer.ArrangedRect.IsValid && Viewer.ArrangedRect.Width > 0 ? Viewer.ArrangedRect.Width : HorizontalLineSize;
 
     /// <summary>
     /// Disposes managed resources (auto-repeat timer). Safe to call multiple times.

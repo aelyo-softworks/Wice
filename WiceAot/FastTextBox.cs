@@ -258,6 +258,11 @@ public partial class FastTextBox : TextBox
         return layout;
     }
 
+    private TextContainer? _layoutContainer;
+    private int _layoutLineNumber = -1;
+    private float _layoutMaxWidth;
+    private float _layoutMaxHeight;
+
     /// <inheritdoc/>
     protected override IComObject<IDWriteTextLayout>? GetLayout(float maxWidth, float maxHeight)
     {
@@ -265,32 +270,43 @@ public partial class FastTextBox : TextBox
             return base.GetLayout(maxWidth, maxHeight);
 
         maxHeight = Math.Min(maxHeight, ParentsAbsoluteClipRect?.Height ?? 0);
+        if (_layout != null && !_layout.IsDisposed &&
+            ReferenceEquals(_layoutContainer, _container) &&
+            _layoutLineNumber == _currentLineNumber &&
+            _layoutMaxWidth == maxWidth &&
+            _layoutMaxHeight == maxHeight)
+            return _layout;
+
         _layout?.Dispose();
         _layout = null;
-        var lastLine = _currentLineNumber;
+
+        var totalLines = _container.Lines?.Length ?? 0;
+        var maxLastLine = totalLines > 0 ? totalLines - 1 : _currentLineNumber;
+        var lineHeight = _container.ParsedMetrics.height;
+        var estimatedSpan = lineHeight > 0 && maxHeight > 0 ? Math.Max(0, (int)Math.Ceiling(maxHeight / lineHeight)) : 0;
+        var lastLine = Math.Min(maxLastLine, _currentLineNumber + estimatedSpan);
+
+        var format = GetFormat();
         do
         {
             var text = _container.GetText(_currentLineNumber, lastLine);
             if (text == null)
                 return null;
 
-            var layout = Application.CurrentResourceManager.CreateTextLayout(GetFormat(), text, 0, maxWidth, maxHeight);
+            var layout = Application.CurrentResourceManager.CreateTextLayout(format, text, 0, maxWidth, maxHeight);
             var metrics = layout.GetMetrics1();
-            if (metrics.heightIncludingTrailingWhitespace > maxHeight)
+            if (metrics.heightIncludingTrailingWhitespace > maxHeight || (totalLines > 0 && lastLine >= maxLastLine))
             {
                 _renderedText = text;
                 _layout = layout;
+                _layoutContainer = _container;
+                _layoutLineNumber = _currentLineNumber;
+                _layoutMaxWidth = maxWidth;
+                _layoutMaxHeight = maxHeight;
                 break;
             }
 
             lastLine++;
-            if (_container.Lines != null && lastLine >= _container.Lines.Length)
-            {
-                _renderedText = text;
-                _layout = layout;
-                break;
-            }
-
             layout.Dispose();
         }
         while (true);

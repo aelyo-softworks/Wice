@@ -153,7 +153,10 @@ public partial class Image : RenderVisual, IDisposable
         var src = Source;
         if (src != null && !src.IsDisposed)
         {
-            var size = src.GetSizeF();
+            var srcRect = SourceRectangle;
+            var size = srcRect.HasValue && srcRect.Value.IsValid && !srcRect.Value.IsEmpty
+                ? srcRect.Value.Size
+                : src.GetSizeF();
             width = size.width;
             height = size.height;
             var stretch = Stretch;
@@ -171,13 +174,20 @@ public partial class Image : RenderVisual, IDisposable
     /// parameters.
     /// </summary>
     /// <returns>A <see cref="D2D_RECT_F"/> representing the calculated destination rectangle.</returns>
-    public virtual D2D_RECT_F GetDestinationRectangle() => GetDestinationRectangle(
-                    Source?.GetSizeF() ?? new D2D_SIZE_F(),
-                    HorizontalAlignment,
-                    VerticalAlignment,
-                    Stretch,
-                    StretchDirection,
-                    RelativeRenderRect);
+    public virtual D2D_RECT_F GetDestinationRectangle()
+    {
+        var srcRect = SourceRectangle;
+        var naturalSize = srcRect.HasValue && srcRect.Value.IsValid && !srcRect.Value.IsEmpty
+            ? srcRect.Value.Size
+            : Source?.GetSizeF() ?? new D2D_SIZE_F();
+        return GetDestinationRectangle(
+            naturalSize,
+            HorizontalAlignment,
+            VerticalAlignment,
+            Stretch,
+            StretchDirection,
+            RelativeRenderRect);
+    }
 
     /// <summary>
     /// Computes the destination rectangle for the given input parameters.
@@ -219,12 +229,8 @@ public partial class Image : RenderVisual, IDisposable
                 break;
 
             case Alignment.Far:
-                w = rr.Width - destRc.Width;
+                w = Math.Max(0, rr.Width - destRc.Width);
                 destRc.left += w;
-                if (destRc.left < 0)
-                {
-                    destRc.left = 0;
-                }
                 destRc.right += w;
                 break;
 
@@ -243,12 +249,8 @@ public partial class Image : RenderVisual, IDisposable
                 break;
 
             case Alignment.Far:
-                h = rr.Height - destRc.Height;
+                h = Math.Max(0, rr.Height - destRc.Height);
                 destRc.top += h;
-                if (destRc.top < 0)
-                {
-                    destRc.top = 0;
-                }
                 destRc.bottom += h;
                 break;
 

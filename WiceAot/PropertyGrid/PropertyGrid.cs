@@ -223,6 +223,30 @@ public partial class PropertyGrid<[DynamicallyAccessedMembers(DynamicallyAccesse
             return true;
         }
 
+        if (property == GroupByCategoryProperty && SelectedObject != null)
+        {
+            BindDimensions();
+            return true;
+        }
+
+        if (property == CellMarginProperty)
+        {
+            var margin = CellMargin;
+            foreach (var pv in PropertyVisuals.Values)
+            {
+                if (pv.Text != null)
+                {
+                    pv.Text.Margin = margin;
+                }
+
+                if (pv.ValueVisual != null)
+                {
+                    pv.ValueVisual.Margin = margin;
+                }
+            }
+            return true;
+        }
+
         if (property == SelectedObjectProperty)
         {
             if (oldValue is INotifyPropertyChanged pc)

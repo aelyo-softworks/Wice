@@ -16,7 +16,8 @@ public partial class SymbolHeader : Header
         var tb = new TextBox
         {
             FontFamilyName = GetWindowTheme().SymbolFontName,
-            ParagraphAlignment = DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+            ParagraphAlignment = DWRITE_PARAGRAPH_ALIGNMENT.DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            IsEnabled = false
         };
         return tb;
     }

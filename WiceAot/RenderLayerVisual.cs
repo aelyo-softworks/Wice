@@ -10,14 +10,14 @@ public partial class RenderLayerVisual : Canvas
     /// Visual property descriptor for <see cref="RenderEffect"/>.
     /// Changing this property invalidates rendering.
     /// </summary>
-    public static VisualProperty RenderEffectProperty { get; } = VisualProperty.Add<CompositionEffectBrush>(typeof(Visual), nameof(RenderEffect), VisualPropertyInvalidateModes.Render);
+    public static VisualProperty RenderEffectProperty { get; } = VisualProperty.Add<CompositionEffectBrush>(typeof(RenderLayerVisual), nameof(RenderEffect), VisualPropertyInvalidateModes.Render);
 
     /// <summary>
     /// Gets or sets the composition effect brush applied to this layer visual.
     /// When set, the effect is assigned to <see cref="LayerVisual.Effect"/> during <see cref="Render"/>.
     /// </summary>
     [Category(CategoryRender)]
-    public CompositionEffectBrush RenderEffect { get => (CompositionEffectBrush)GetPropertyValue(RenderEffectProperty)!; set => SetPropertyValue(RenderEffectProperty, value); }
+    public CompositionEffectBrush? RenderEffect { get => (CompositionEffectBrush?)GetPropertyValue(RenderEffectProperty); set => SetPropertyValue(RenderEffectProperty, value); }
 
     /// <summary>
     /// Gets the underlying composition visual typed as <see cref="LayerVisual"/>.
@@ -40,15 +40,15 @@ public partial class RenderLayerVisual : Canvas
                 return;
 
             var effect = RenderEffect;
-            if (effect != null)
+            if (cv is LayerVisual layer)
             {
-                if (cv is LayerVisual layer)
+                if (!ReferenceEquals(layer.Effect, effect))
                 {
                     layer.Effect = effect;
                 }
-                else
-                    throw new NotSupportedException();
             }
+            else if (effect != null)
+                throw new NotSupportedException();
         }
     }
 }

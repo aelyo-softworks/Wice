@@ -136,6 +136,7 @@ public partial class Tabs : Dock
                         continue;
 
                     page.Tab = null;
+                    page.Header.IsSelectedChanged -= OnHeaderIsSelectedChanged;
                     PagesHeader.Children.Remove(page.Header);
                     if (page.Content != null)
                     {
@@ -172,6 +173,16 @@ public partial class Tabs : Dock
 
             case NotifyCollectionChangedAction.Add:
                 add();
+                break;
+
+            case NotifyCollectionChangedAction.Reset:
+                foreach (var header in PagesHeader.Children.OfType<Header>().ToArray())
+                {
+                    header.IsSelectedChanged -= OnHeaderIsSelectedChanged;
+                }
+                PagesHeader.Children.Clear();
+                PagesContent.Children.Clear();
+                Invalidate(VisualPropertyInvalidateModes.Measure);
                 break;
         }
 

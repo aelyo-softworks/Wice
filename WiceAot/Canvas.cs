@@ -13,7 +13,7 @@ public partial class Canvas : Visual
     /// <summary>
     /// Controls whether the canvas returns its size from the union of its children during Measure.
     /// </summary>
-    public static VisualProperty MeasureToContentProperty { get; } = VisualProperty.Add(typeof(Window), nameof(Canvas), VisualPropertyInvalidateModes.Measure, DimensionOptions.Manual);
+    public static VisualProperty MeasureToContentProperty { get; } = VisualProperty.Add(typeof(Canvas), nameof(MeasureToContent), VisualPropertyInvalidateModes.Measure, DimensionOptions.Manual);
 
     // review: invalidate measure or arrange?
     /// <summary>
@@ -151,7 +151,7 @@ public partial class Canvas : Visual
                 if (other.IsSet())
                 {
                     size.height = Math.Max(0, parentSize.height - top - other);
-                    if (keepProportions)
+                    if (keepProportions && proportion != 0)
                     {
                         size.width = size.height / proportion;
                     }
@@ -160,7 +160,7 @@ public partial class Canvas : Visual
                 {
                     // bottom not set, but stretch if required
                     size.height = Math.Max(0, parentSize.height - top);
-                    if (keepProportions)
+                    if (keepProportions && proportion != 0)
                     {
                         size.width = size.height / proportion;
                     }
