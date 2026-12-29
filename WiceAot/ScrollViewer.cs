@@ -360,7 +360,8 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
 
         // scrollviewer has lots of internal children that can trigger invalidations
         // to avoid oscillations, we need to suspend invalidations
-        window.WithInvalidationsProcessingSuspended(() =>
+        window.BeginSuspendInvalidations();
+        try
         {
             switch (ScrollMode)
             {
@@ -375,7 +376,11 @@ public partial class ScrollViewer : Dock, IOneChildParent, IViewerParent, IDispo
                 default:
                     throw new NotSupportedException();
             }
-        });
+        }
+        finally
+        {
+            window.EndSuspendInvalidations();
+        }
     }
 
     private void OnVerticalScrollBarThumbDragDelta(object? sender, DragEventArgs e)

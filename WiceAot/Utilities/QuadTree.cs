@@ -12,7 +12,7 @@
 public class QuadTree<T> : IQuadTree<T> where T : notnull
 {
     private readonly Quadrant _root;
-    private readonly Dictionary<T, Quadrant> _table;
+    private readonly Dictionary<T, QuadNode> _table;
 
     /// <summary>
     /// Initializes a new quadtree over the specified world <paramref name="bounds"/>.
@@ -34,7 +34,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
     public QuadTree(D2D_RECT_F bounds, IEqualityComparer<T>? equalityComparer = null)
     {
         EqualityComparer = equalityComparer ?? EqualityComparer<T>.Default;
-        _table = new Dictionary<T, Quadrant>(EqualityComparer);
+        _table = new Dictionary<T, QuadNode>(EqualityComparer);
         Bounds = bounds;
         _root = new Quadrant(this, null, bounds);
     }
@@ -78,8 +78,9 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
         if (_table.ContainsKey(node))
             throw new ArgumentException("An item with the same key has already been added.", nameof(node));
 
-        var parent = _root.Insert(node, bounds);
-        _table.Add(node, parent);
+        var qn = new QuadNode(node, bounds);
+        qn.Quadrant = _root.InsertNode(qn, bounds);
+        _table.Add(node, qn);
     }
 
     /// <summary>
@@ -94,10 +95,20 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
         if (newBounds.IsEmpty)
             throw new ArgumentException(null, nameof(newBounds));
 
-        if (_table.TryGetValue(node, out var parent))
+        if (_table.TryGetValue(node, out var qn))
         {
-            parent?.RemoveNode(node);
-            _table.Remove(node);
+            var oldQuadrant = qn.Quadrant;
+            if (oldQuadrant != null && oldQuadrant.CanStayInPlace(newBounds))
+            {
+                qn.Bounds = newBounds;
+                return;
+            }
+
+            oldQuadrant?.RemoveNode(node);
+            qn.Bounds = newBounds;
+            qn.Next = null;
+            qn.Quadrant = _root.InsertNode(qn, newBounds);
+            return;
         }
         Insert(node, newBounds);
     }
@@ -110,9 +121,11 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
     public virtual bool Remove(T node)
     {
         ExceptionExtensions.ThrowIfNull(node, nameof(node));
-        if (_table.TryGetValue(node, out var parent))
+        if (_table.TryGetValue(node, out var qn))
         {
-            parent?.RemoveNode(node);
+            qn.Quadrant?.RemoveNode(node);
+            qn.Quadrant = null;
+            qn.Next = null;
             _table.Remove(node);
             return true;
         }
@@ -155,6 +168,7 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
     {
         public D2D_RECT_F Bounds = bounds;
         public QuadNode? Next;
+        public Quadrant? Quadrant;
         public T Node = node;
         public override string ToString() => Node + " => " + Bounds;
     }
@@ -235,7 +249,24 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
         private const int MaxDepth = 32;
         private const float MinQuadrantSize = 1f;
 
-        public Quadrant Insert(T node, D2D_RECT_F bounds, int depth = 0)
+        public bool CanStayInPlace(D2D_RECT_F bounds)
+        {
+            if (Parent != null && !Bounds.Contains(bounds))
+                return false;
+
+            var w = Bounds.Width / 2;
+            var h = Bounds.Height / 2;
+            if (w >= MinQuadrantSize && h >= MinQuadrantSize)
+            {
+                if (D2D_RECT_F.Sized(Bounds.left, Bounds.top, w, h).Contains(bounds)) return false;
+                if (D2D_RECT_F.Sized(Bounds.left + w, Bounds.top, w, h).Contains(bounds)) return false;
+                if (D2D_RECT_F.Sized(Bounds.left, Bounds.top + h, w, h).Contains(bounds)) return false;
+                if (D2D_RECT_F.Sized(Bounds.left + w, Bounds.top + h, w, h).Contains(bounds)) return false;
+            }
+            return true;
+        }
+
+        public Quadrant InsertNode(QuadNode n, D2D_RECT_F bounds, int depth = 0)
         {
             if (bounds.IsEmpty)
                 throw new ArgumentException(null, nameof(bounds));
@@ -274,11 +305,10 @@ public class QuadTree<T> : IQuadTree<T> where T : notnull
                     }
 
                     if (child != null)
-                        return child.Insert(node, bounds, depth + 1);
+                        return child.InsertNode(n, bounds, depth + 1);
                 }
             }
 
-            var n = new QuadNode(node, bounds);
             var nodes = _nodes;
             if (nodes == null)
             {

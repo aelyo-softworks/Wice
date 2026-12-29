@@ -491,40 +491,39 @@ public abstract class BaseObject : INotifyPropertyChanged, INotifyPropertyChangi
         }
 
         var changed = true;
-        object? old = null;
-        var finalProp = Values.AddOrUpdate(property.Id, value, (k, o) =>
+        var values = Values;
+        if (values.TryGetValue(property.Id, out var old))
         {
-            old = o;
             var testEquality = !(options?.DontTestValuesForEquality == true);
-            if (testEquality && AreValuesEqual(value, o))
+            if (testEquality && AreValuesEqual(value, old))
             {
                 changed = false;
-                return o;
             }
-
-            if (property.Changing != null)
+            else if (property.Changing != null && !property.Changing(this, value, old))
             {
-                if (!property.Changing(this, value, o))
+                changed = false;
+            }
+            else
+            {
+                var raiseOnPropertyChanging = RaiseOnPropertyChanging;
+                if (options?.DontRaiseOnPropertyChanging == true)
                 {
-                    changed = false;
-                    return o;
+                    raiseOnPropertyChanging = false;
                 }
-            }
 
-            var raiseOnPropertyChanging = RaiseOnPropertyChanging;
-            if (options?.DontRaiseOnPropertyChanging == true)
-            {
-                raiseOnPropertyChanging = false;
-            }
+                if (raiseOnPropertyChanging)
+                {
+                    OnPropertyChanging(this, new PropertyChangingEventArgs(property.Name));
+                }
 
-            if (raiseOnPropertyChanging)
-            {
-                var e = new PropertyChangingEventArgs(property.Name);
-                OnPropertyChanging(this, e);
+                values[property.Id] = value;
             }
-
-            return value;
-        });
+        }
+        else
+        {
+            old = null;
+            values[property.Id] = value;
+        }
 
 #if DEBUG
         if (changed)

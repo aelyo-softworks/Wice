@@ -513,7 +513,15 @@ public class Theme
     /// Updates the theme for a potential DPI change using the bound <see cref="Window"/>.
     /// </summary>
     /// <returns>True when DPI changed and an update was applied; otherwise false.</returns>
-    public virtual bool Update()
+    public virtual bool Update() => Update(null);
+
+    /// <summary>
+    /// Updates the theme for a potential DPI change using an explicit DPI value (e.g., from <c>WM_DPICHANGED</c>)
+    /// or the bound <see cref="Window"/>'s current DPI when <paramref name="explicitDpi"/> is null.
+    /// </summary>
+    /// <param name="explicitDpi">Optional explicit target DPI (96 = 100%, 120 = 125%).</param>
+    /// <returns>True when DPI changed and an update was applied; otherwise false.</returns>
+    public virtual bool Update(uint? explicitDpi)
     {
         if (_window == null)
             throw new InvalidOperationException();
@@ -522,7 +530,7 @@ public class Theme
         if (WiceCommons.AreDpiAwarenessContextsEqual(dpiAwareness, DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_UNAWARE))
             return false;
 
-        var newDpi = _window.Dpi;
+        var newDpi = explicitDpi is > 0 ? explicitDpi.Value : _window.Dpi;
         if (newDpi != CurrentDpi)
         {
             UpdateDpi(CurrentDpi, newDpi);

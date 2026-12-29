@@ -16,7 +16,8 @@ public abstract class RenderVisual : Visual
     private float? _widthMaxed;
     private float? _heightMaxed;
     private bool _surfaceDirty = true;
-    private bool _hasOwnedSurface;
+    private CompositionSurfaceBrush? _ownedSurfaceBrush;
+    private CompositionDrawingSurface? _ownedSurface;
     private Vector2 _lastSurfaceSize;
     private float? _lastWidthMaxed;
     private float? _lastHeightMaxed;
@@ -124,7 +125,8 @@ public abstract class RenderVisual : Visual
     protected override void OnAttachedToComposition(object? sender, EventArgs e)
     {
         _surfaceDirty = true;
-        _hasOwnedSurface = false;
+        _ownedSurfaceBrush = null;
+        _ownedSurface = null;
         _lastDeviceGeneration = -1;
         base.OnAttachedToComposition(sender, e);
     }
@@ -140,20 +142,19 @@ public abstract class RenderVisual : Visual
 
     private void DisposeOwnedSurfaceBrush()
     {
-        if (!_hasOwnedSurface)
+        var brush = _ownedSurfaceBrush;
+        var surface = _ownedSurface;
+        _ownedSurfaceBrush = null;
+        _ownedSurface = null;
+        if (brush == null && surface == null)
             return;
 
-        _hasOwnedSurface = false;
-        if (CompositionVisual is SpriteVisual sprite && sprite.Brush is CompositionSurfaceBrush surfaceBrush)
+        if (CompositionVisual is SpriteVisual sprite && ReferenceEquals(sprite.Brush, brush))
         {
-            var surface = surfaceBrush.Surface;
             sprite.Brush = null;
-            if (surface is CompositionDrawingSurface ds)
-            {
-                ds.Dispose();
-            }
-            surfaceBrush.Dispose();
         }
+        surface?.Dispose();
+        brush?.Dispose();
     }
 
     /// <inheritdoc/>
@@ -242,7 +243,7 @@ public abstract class RenderVisual : Visual
         if (CompositionVisual is not SpriteVisual visual)
             return;
 
-        if (!CompositionVisual.IsVisible)
+        if (!_lastCompositionVisible)
             return;
 
         if (SuspendedCompositionParts.HasFlag(CompositionUpdateParts.D2DSurface))
@@ -253,7 +254,7 @@ public abstract class RenderVisual : Visual
             return;
 
         var currentSize = SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size) ? visual.Size : _lastCompositionSize;
-        var hasValidSurface = _hasOwnedSurface && visual.Brush is CompositionSurfaceBrush csb && csb.Surface is CompositionDrawingSurface;
+        var hasValidSurface = _ownedSurface != null && _ownedSurfaceBrush != null;
         var geometryOrDeviceChanged = !hasValidSurface
             || currentSize != _lastSurfaceSize
             || _widthMaxed != _lastWidthMaxed
@@ -284,9 +285,14 @@ public abstract class RenderVisual : Visual
             }
         }, creationOptions, rect), creationOptions, rect);
 
-        if (visual.Brush is CompositionSurfaceBrush)
+        if (_ownedSurfaceBrush == null && visual.Brush is CompositionSurfaceBrush newSurfaceBrush && newSurfaceBrush.Surface is CompositionDrawingSurface newSurface)
         {
-            _hasOwnedSurface = true;
+            _ownedSurfaceBrush = newSurfaceBrush;
+            _ownedSurface = newSurface;
+        }
+
+        if (_ownedSurface != null)
+        {
             _surfaceDirty = false;
             _lastSurfaceSize = currentSize;
             _lastWidthMaxed = _widthMaxed;
@@ -353,8 +359,12 @@ public abstract class RenderVisual : Visual
             }
 
             var vecSize = size.ToVector2();
-            visual.Size = vecSize;
-            _lastCompositionSize = vecSize;
+            if (!_hasLastCompositionSize || _lastCompositionSize != vecSize)
+            {
+                visual.Size = vecSize;
+                _lastCompositionSize = vecSize;
+                _hasLastCompositionSize = true;
+            }
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Offset))
@@ -366,16 +376,24 @@ public abstract class RenderVisual : Visual
                 _widthMaxed = offset.X;
                 _heightMaxed = offset.Y;
 
-                visual.Offset = new Vector3();
-                _lastCompositionOffset = default;
+                if (!_hasLastCompositionOffset || _lastCompositionOffset != default)
+                {
+                    visual.Offset = new Vector3();
+                    _lastCompositionOffset = default;
+                    _hasLastCompositionOffset = true;
+                }
             }
             else
             {
                 _widthMaxed = null;
                 _heightMaxed = null;
 
-                visual.Offset = offset;
-                _lastCompositionOffset = offset;
+                if (!_hasLastCompositionOffset || _lastCompositionOffset != offset)
+                {
+                    visual.Offset = offset;
+                    _lastCompositionOffset = offset;
+                    _hasLastCompositionOffset = true;
+                }
             }
         }
     }

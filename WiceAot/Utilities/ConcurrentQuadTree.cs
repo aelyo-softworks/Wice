@@ -12,7 +12,7 @@
 public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
 {
     private readonly QuadTree<T>.Quadrant _root;
-    private readonly Dictionary<T, QuadTree<T>.Quadrant> _table;
+    private readonly Dictionary<T, QuadTree<T>.QuadNode> _table;
 #if NETFRAMEWORK
     // On .NET Framework, use a simple monitor lock.
     private readonly object _lock = new();
@@ -42,7 +42,7 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
     public ConcurrentQuadTree(D2D_RECT_F bounds, IEqualityComparer<T>? equalityComparer = null)
     {
         EqualityComparer = equalityComparer ?? EqualityComparer<T>.Default;
-        _table = new Dictionary<T, QuadTree<T>.Quadrant>(EqualityComparer);
+        _table = new Dictionary<T, QuadTree<T>.QuadNode>(EqualityComparer);
         Bounds = bounds;
         _root = new QuadTree<T>.Quadrant(this, null, bounds);
     }
@@ -94,8 +94,9 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
             if (_table.ContainsKey(node))
                 throw new ArgumentException("An item with the same key has already been added.", nameof(node));
 
-            var parent = _root.Insert(node, bounds);
-            _table.Add(node, parent);
+            var qn = new QuadTree<T>.QuadNode(node, bounds);
+            qn.Quadrant = _root.InsertNode(qn, bounds);
+            _table.Add(node, qn);
         }
     }
 
@@ -112,10 +113,20 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
 
         lock (_lock)
         {
-            if (_table.TryGetValue(node, out var parent))
+            if (_table.TryGetValue(node, out var qn))
             {
-                parent?.RemoveNode(node);
-                _table.Remove(node);
+                var oldQuadrant = qn.Quadrant;
+                if (oldQuadrant != null && oldQuadrant.CanStayInPlace(newBounds))
+                {
+                    qn.Bounds = newBounds;
+                    return;
+                }
+
+                oldQuadrant?.RemoveNode(node);
+                qn.Bounds = newBounds;
+                qn.Next = null;
+                qn.Quadrant = _root.InsertNode(qn, newBounds);
+                return;
             }
             Insert(node, newBounds);
         }
@@ -131,9 +142,11 @@ public class ConcurrentQuadTree<T> : IQuadTree<T> where T : notnull
         ExceptionExtensions.ThrowIfNull(node, nameof(node));
         lock (_lock)
         {
-            if (_table.TryGetValue(node, out var parent))
+            if (_table.TryGetValue(node, out var qn))
             {
-                parent?.RemoveNode(node);
+                qn.Quadrant?.RemoveNode(node);
+                qn.Quadrant = null;
+                qn.Next = null;
                 _table.Remove(node);
                 return true;
             }

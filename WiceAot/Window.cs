@@ -1200,7 +1200,9 @@ public partial class Window : Canvas, ITitleBarParent
 
         if (tooltipVisual is Window window)
         {
-            window.ThemeDpiEvent += (s, e) => updateStyle();
+            void onDpi(object? s, ThemeDpiEventArgs e) => updateStyle();
+            window.ThemeDpiEvent += onDpi;
+            tb.DoWhenDetachingFromComposition(() => window.ThemeDpiEvent -= onDpi);
         }
 
         void updateStyle()
@@ -2421,21 +2423,33 @@ public partial class Window : Canvas, ITitleBarParent
     public virtual void WithInvalidationsProcessingSuspended(Action action)
     {
         ExceptionExtensions.ThrowIfNull(action, nameof(action));
-        if (Interlocked.Increment(ref _invalidationsSuspended) == 1)
-        {
-            _suspendedInvalidations.Clear();
-        }
-
+        BeginSuspendInvalidations();
         try
         {
             action();
         }
         finally
         {
-            if (Interlocked.Decrement(ref _invalidationsSuspended) == 0)
+            EndSuspendInvalidations();
+        }
+    }
+
+    internal void BeginSuspendInvalidations()
+    {
+        if (Interlocked.Increment(ref _invalidationsSuspended) == 1)
+        {
+            _suspendedInvalidations.Clear();
+        }
+    }
+
+    internal void EndSuspendInvalidations()
+    {
+        if (Interlocked.Decrement(ref _invalidationsSuspended) == 0)
+        {
+            bool hasPending;
+            lock (_lock)
             {
-                bool hasPending;
-                lock (_lock)
+                if (!_suspendedInvalidations.IsEmpty)
                 {
                     foreach (var invalidation in _suspendedInvalidations)
                     {
@@ -2443,16 +2457,19 @@ public partial class Window : Canvas, ITitleBarParent
                             (int)invalidation.Value > (int)existing ? invalidation.Value : existing);
                     }
                     _suspendedInvalidations.Clear();
-                    hasPending = !_invalidations.IsEmpty;
                 }
+                hasPending = !_invalidations.IsEmpty;
+            }
 
-                if (hasPending)
-                {
-                    RequestRender();
-                }
+            if (hasPending)
+            {
+                RequestRender();
             }
         }
     }
+
+    private static readonly InvalidateReason _defaultInvalidateReason = new(typeof(Visual));
+    private readonly List<KeyValuePair<Visual, InvalidateMode>> _pendingInvalidations = [];
 
     /// <summary>
     /// Invalidates the specified visual, marking it for re-rendering or other updates based on the provided modes and
@@ -2465,7 +2482,7 @@ public partial class Window : Canvas, ITitleBarParent
     public virtual void Invalidate(Visual visual, VisualPropertyInvalidateModes modes, InvalidateReason? reason = null)
     {
         ExceptionExtensions.ThrowIfNull(visual, nameof(visual));
-        reason ??= new InvalidateReason(GetType());
+        reason ??= _defaultInvalidateReason;
 
         if (_invalidationsSuspended > 0)
         {
@@ -2899,25 +2916,29 @@ public partial class Window : Canvas, ITitleBarParent
             return;
         }
 
-        KeyValuePair<Visual, InvalidateMode>[] invalidations;
+        _pendingInvalidations.Clear();
         lock (_lock)
         {
-#pragma warning disable IDE0305 // Simplify collection initialization
-            // no, we want to use ConcurrentDictionary.ToArray(), not Linq's ToArray()
-            invalidations = _invalidations.ToArray();
-#pragma warning restore IDE0305 // Simplify collection initialization
-            _invalidations.Clear();
+            if (!_invalidations.IsEmpty)
+            {
+                foreach (var kv in _invalidations)
+                {
+                    _pendingInvalidations.Add(kv);
+                }
+                _invalidations.Clear();
+            }
             _renderQueued = 0;
         }
 
-        if (invalidations.Length == 0)
+        if (_pendingInvalidations.Count == 0)
             return;
 
-        if (!ProcessInvalidationsCore(invalidations))
+        if (!ProcessInvalidationsCore(_pendingInvalidations))
             return;
 
-        foreach (var kv in invalidations)
+        for (var i = 0; i < _pendingInvalidations.Count; i++)
         {
+            var kv = _pendingInvalidations[i];
             var visual = kv.Key;
             var mode = kv.Value;
 
@@ -5313,8 +5334,9 @@ public partial class Window : Canvas, ITitleBarParent
                         break;
 
                     WiceCommons.SetWindowPos(win.Handle, HWND.Null, rc.left, rc.top, rc.Width, rc.Height, SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
-                    if (win.Theme.Update())
+                    if (win.Theme.Update(newDpi.width))
                     {
+                        win._lastClipFrameKey = null;
                         win.Invalidate(VisualPropertyInvalidateModes.Measure, new DpiChangedInvalidateReason(newDpi));
                     }
                 }

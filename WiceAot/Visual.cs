@@ -2263,6 +2263,12 @@ public partial class Visual : BaseObject
         _cachedInsetRight = 0;
         _cachedInsetBottom = 0;
         _hasLastClippedSize = false;
+        _hasLastCompositionSize = false;
+        _hasLastCompositionOffset = false;
+        _hasLastCompositionVisible = false;
+        _hasLastCompositionProps = false;
+        _lastAppliedBrush = null;
+        _hasLastAppliedBrush = false;
         _lastHitTestTree = null;
         _lastHitTestBounds = D2D_RECT_F.Invalid;
         _lastCompositionVisible = false;
@@ -2359,6 +2365,8 @@ public partial class Visual : BaseObject
         var brushes = new List<CompositionBrush>();
         if (CompositionVisual is SpriteVisual sv)
         {
+            _hasLastAppliedBrush = false;
+            _lastAppliedBrush = null;
             if (sv.Brush is not CompositionColorBrush cb)
             {
                 // no clone since we create it
@@ -3402,17 +3410,23 @@ public partial class Visual : BaseObject
     internal IQuadTree<Visual>? _lastHitTestTree;
     internal D2D_RECT_F _lastHitTestBounds = D2D_RECT_F.Invalid;
     internal bool _lastCompositionVisible;
+    private bool _hasLastCompositionVisible;
 
     private bool SetVisibility(ContainerVisual cv, bool visible)
     {
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.IsVisible))
         {
-            cv.IsVisible = visible;
-            _lastCompositionVisible = visible;
+            if (!_hasLastCompositionVisible || _lastCompositionVisible != visible)
+            {
+                cv.IsVisible = visible;
+                _lastCompositionVisible = visible;
+                _hasLastCompositionVisible = true;
+            }
         }
         else
         {
             _lastCompositionVisible = cv.IsVisible;
+            _hasLastCompositionVisible = false;
         }
 
         if (!visible)
@@ -3439,12 +3453,24 @@ public partial class Visual : BaseObject
     }
 
     internal Vector2 _lastCompositionSize;
+    internal bool _hasLastCompositionSize;
     internal Vector3 _lastCompositionOffset;
+    internal bool _hasLastCompositionOffset;
     internal Vector2 _lastClippedSize;
     internal bool _hasLastClippedSize;
     private InsetClip? _cachedInsetClip;
     private float _cachedInsetRight;
     private float _cachedInsetBottom;
+    private bool _hasLastCompositionProps;
+    private Vector3 _lastCvScale = Vector3.One;
+    private float _lastCvRotAngle;
+    private Vector3 _lastCvRotAxis = new(0, 0, 1);
+    private Matrix4x4 _lastCvTransform = Matrix4x4.Identity;
+    private float _lastCvOpacity = 1f;
+    private CompositionCompositeMode _lastCvCompositeMode;
+    private CompositionShadow? _lastCvShadow;
+    private CompositionBrush? _lastAppliedBrush;
+    private bool _hasLastAppliedBrush;
 
     /// <summary>
     /// Gets a value indicating whether a derived class manages its own custom <see cref="Windows.UI.Composition.Visual.Clip"/>.
@@ -3464,15 +3490,23 @@ public partial class Visual : BaseObject
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size))
         {
             var size = rr.Size.ToVector2();
-            visual.Size = size;
-            _lastCompositionSize = size;
+            if (!_hasLastCompositionSize || _lastCompositionSize != size)
+            {
+                visual.Size = size;
+                _lastCompositionSize = size;
+                _hasLastCompositionSize = true;
+            }
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Offset))
         {
             var offset = RenderOffset + new Vector3(rr.left, rr.top, 0);
-            visual.Offset = offset;
-            _lastCompositionOffset = offset;
+            if (!_hasLastCompositionOffset || _lastCompositionOffset != offset)
+            {
+                visual.Offset = offset;
+                _lastCompositionOffset = offset;
+                _hasLastCompositionOffset = true;
+            }
         }
     }
 
@@ -3615,39 +3649,59 @@ public partial class Visual : BaseObject
         var scale = RenderScale;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Scale))
         {
-            cv.Scale = scale;
+            if (!_hasLastCompositionProps || _lastCvScale != scale)
+            {
+                cv.Scale = scale;
+                _lastCvScale = scale;
+            }
         }
         else
         {
             scale = cv.Scale;
+            _lastCvScale = scale;
         }
 
         // rotation
         var rotAngleDeg = RenderRotationAngle;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.RotationAngle))
         {
-            cv.RotationAngleInDegrees = rotAngleDeg;
+            if (!_hasLastCompositionProps || _lastCvRotAngle != rotAngleDeg)
+            {
+                cv.RotationAngleInDegrees = rotAngleDeg;
+                _lastCvRotAngle = rotAngleDeg;
+            }
         }
         else
         {
             rotAngleDeg = cv.RotationAngleInDegrees;
+            _lastCvRotAngle = rotAngleDeg;
         }
 
         var rotAxis = RenderRotationAxis;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.RotationAxis))
         {
-            cv.RotationAxis = rotAxis;
+            if (!_hasLastCompositionProps || _lastCvRotAxis != rotAxis)
+            {
+                cv.RotationAxis = rotAxis;
+                _lastCvRotAxis = rotAxis;
+            }
         }
         else if (rotAngleDeg != 0)
         {
             rotAxis = cv.RotationAxis;
+            _lastCvRotAxis = rotAxis;
         }
 
         // transform
         var tm = RenderTransformMatrix;
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.TransformMatrix))
         {
-            cv.TransformMatrix = tm ?? Matrix4x4.Identity;
+            var mat = tm ?? Matrix4x4.Identity;
+            if (!_hasLastCompositionProps || _lastCvTransform != mat)
+            {
+                cv.TransformMatrix = mat;
+                _lastCvTransform = mat;
+            }
         }
 
         // get bounds
@@ -3701,28 +3755,45 @@ public partial class Visual : BaseObject
         // other
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Opacity))
         {
-            cv.Opacity = Opacity;
+            var opacity = Opacity;
+            if (!_hasLastCompositionProps || _lastCvOpacity != opacity)
+            {
+                cv.Opacity = opacity;
+                _lastCvOpacity = opacity;
+            }
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.CompositeMode))
         {
-            cv.CompositeMode = RenderCompositeMode;
+            var cm = RenderCompositeMode;
+            if (!_hasLastCompositionProps || _lastCvCompositeMode != cm)
+            {
+                cv.CompositeMode = cm;
+                _lastCvCompositeMode = cm;
+            }
         }
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Shadow))
         {
             var shadow = RenderShadow;
-            if (cv is SpriteVisual sprite)
+            if (!_hasLastCompositionProps || !ReferenceEquals(_lastCvShadow, shadow))
             {
-                sprite.Shadow = shadow;
+                if (cv is SpriteVisual sprite)
+                {
+                    sprite.Shadow = shadow;
+                }
+                else if (cv is LayerVisual layer)
+                {
+                    layer.Shadow = shadow;
+                }
+                else if (shadow != null)
+                    throw new WiceException("0011: Composition Visual of type '" + cv.GetType().Name + "' doesn't support a Shadow.");
+
+                _lastCvShadow = shadow;
             }
-            else if (cv is LayerVisual layer)
-            {
-                layer.Shadow = shadow;
-            }
-            else if (shadow != null)
-                throw new WiceException("0011: Composition Visual of type '" + cv.GetType().Name + "' doesn't support a Shadow.");
         }
+
+        _hasLastCompositionProps = true;
 
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Brushes))
         {
@@ -3783,7 +3854,12 @@ public partial class Visual : BaseObject
         {
             if (cv is SpriteVisual sprite)
             {
-                sprite.Brush = brush;
+                if (!_hasLastAppliedBrush || !ReferenceEquals(_lastAppliedBrush, brush))
+                {
+                    sprite.Brush = brush;
+                    _lastAppliedBrush = brush;
+                    _hasLastAppliedBrush = true;
+                }
                 return;
             }
 

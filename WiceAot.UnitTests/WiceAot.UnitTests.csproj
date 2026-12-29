@@ -20,6 +20,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\WiceAot\WiceAot.csproj" />
+		<ProjectReference Include="..\WiceAot.Samples.Gallery\WiceAot.Samples.Gallery.csproj" />
 	</ItemGroup>
 
 </Project>

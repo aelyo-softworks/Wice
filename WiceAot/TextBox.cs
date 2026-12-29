@@ -707,7 +707,13 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         }
     }
 
-    private void SetCaretLocation() => DoWhenRendered(() => Window?.RunTaskOnMainThread(() => DoSetCaretLocation()));
+    private void SetCaretLocation()
+    {
+        if (!IsFocused || !IsEditable || !IsEnabled)
+            return;
+
+        DoWhenRendered(() => Window?.RunTaskOnMainThread(() => DoSetCaretLocation()));
+    }
 
     /// <summary>
     /// Positions the shared window caret visual to match the current text insertion point.
@@ -3362,10 +3368,36 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     }
 
     /// <inheritdoc/>
+    protected override void OnAttachedToComposition(object? sender, EventArgs e)
+    {
+        base.OnAttachedToComposition(sender, e);
+        if (Window != null)
+        {
+            Window.ThemeDpiEvent += OnThemeDpiEvent;
+        }
+    }
+
+    /// <inheritdoc/>
     protected override void OnDetachingFromComposition(object? sender, EventArgs e)
     {
+        if (Window != null)
+        {
+            Window.ThemeDpiEvent -= OnThemeDpiEvent;
+        }
         base.OnDetachingFromComposition(sender, e);
         ResetLayoutCache();
+    }
+
+    /// <summary>
+    /// Resets cached DirectWrite layout when the window DPI changes so default-sized text rescales immediately.
+    /// </summary>
+    protected virtual void OnThemeDpiEvent(object? sender, ThemeDpiEventArgs e)
+    {
+        if (e.OldDpi != e.NewDpi && !FontSize.HasValue)
+        {
+            ResetLayoutCache();
+            Invalidate(VisualPropertyInvalidateModes.Measure);
+        }
     }
 
     bool IImmVisual.SetImmCompositionWindowPosition(Window window) => SetImmCompositionWindowPosition(window);

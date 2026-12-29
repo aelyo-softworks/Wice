@@ -35,11 +35,53 @@ public partial class GridSplitter : Visual
     /// </summary>
     public event EventHandler? Cancel;
 
+    private bool _usesDefaultSplitterSize;
+
     /// <inheritdoc/>
     protected override void OnAttachedToParent(object? sender, EventArgs e)
     {
         base.OnAttachedToParent(sender, e);
         UpdateProperties();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnAttachedToComposition(object? sender, EventArgs e)
+    {
+        base.OnAttachedToComposition(sender, e);
+        if (Window != null)
+        {
+            Window.ThemeDpiEvent += OnThemeDpiEvent;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        if (Window != null)
+        {
+            Window.ThemeDpiEvent -= OnThemeDpiEvent;
+        }
+        base.OnDetachingFromComposition(sender, e);
+    }
+
+    /// <summary>
+    /// Updates default splitter thickness when window DPI changes.
+    /// </summary>
+    protected virtual void OnThemeDpiEvent(object? sender, ThemeDpiEventArgs e)
+    {
+        if (!_usesDefaultSplitterSize || !Orientation.HasValue || Dimension == null)
+            return;
+
+        var size = GetWindowTheme().DefaultSplitterSize;
+        if (Orientation == Wice.Orientation.Horizontal)
+        {
+            Height = size;
+        }
+        else
+        {
+            Width = size;
+        }
+        Dimension.Size = size;
     }
 
     /// <inheritdoc/>
@@ -78,6 +120,7 @@ public partial class GridSplitter : Visual
             Cursor = Cursor.SizeNS;
             if (Height.IsNotSet())
             {
+                _usesDefaultSplitterSize = true;
                 Height = GetWindowTheme().DefaultSplitterSize;
             }
             Dimension.Size = Height;
@@ -93,6 +136,7 @@ public partial class GridSplitter : Visual
             Cursor = Cursor.SizeWE;
             if (Width.IsNotSet())
             {
+                _usesDefaultSplitterSize = true;
                 Width = GetWindowTheme().DefaultSplitterSize;
             }
             Dimension.Size = Width;

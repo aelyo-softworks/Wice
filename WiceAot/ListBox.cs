@@ -36,6 +36,34 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     public static VisualProperty SelectionModeProperty { get; } = VisualProperty.Add(typeof(ListBox), nameof(SelectionMode), VisualPropertyInvalidateModes.Arrange, SelectionMode.Single);
 
     /// <summary>
+    /// Enables viewport UI virtualization so only visible items (plus a small buffer) are realized as visuals.
+    /// Defaults to false for backward compatibility with code that inspects all <see cref="Visual.Children"/>.
+    /// </summary>
+    public static VisualProperty IsVirtualizingProperty { get; } = VisualProperty.Add(typeof(ListBox), nameof(IsVirtualizing), VisualPropertyInvalidateModes.Measure, false);
+
+    /// <summary>
+    /// Optional fixed item height (DIPs) used when <see cref="IsVirtualizing"/> is true.
+    /// When <see cref="float.NaN"/> (default), the first item is measured once to determine the uniform row height.
+    /// </summary>
+    public static VisualProperty VirtualizingItemHeightProperty { get; } = VisualProperty.Add(typeof(ListBox), nameof(VirtualizingItemHeight), VisualPropertyInvalidateModes.Measure, float.NaN);
+
+    private const int VirtualizationOverscan = 4;
+    private readonly List<object?> _virtualItems = [];
+    private readonly HashSet<int> _virtualSelectedIndices = [];
+    private readonly Dictionary<int, ItemVisual> _realizedItems = [];
+    private readonly Stack<ItemVisual> _recycledItems = new();
+    private DataBinder? _activeVirtualBinder;
+    private float _virtualItemHeight;
+    private float _virtualMaxWidth;
+
+    private CompositionColorBrush? _sharedItemBrush;
+    private CompositionColorBrush? _sharedHoverBrush;
+    private CompositionColorBrush? _sharedSelectedBrush;
+    private D3DCOLORVALUE _sharedItemColor;
+    private D3DCOLORVALUE _sharedHoverColor;
+    private D3DCOLORVALUE _sharedSelectedColor;
+
+    /// <summary>
     /// Raised when the selection set changes (after validation).
     /// </summary>
     public event EventHandler<EventArgs>? SelectionChanged;
@@ -117,6 +145,24 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     public DataBinder? DataBinder { get => (DataBinder?)GetPropertyValue(DataBinderProperty); set => SetPropertyValue(DataBinderProperty, value); }
 
     /// <summary>
+    /// Gets or sets whether viewport UI virtualization is enabled for large data sources.
+    /// </summary>
+    [Category(CategoryBehavior)]
+    public bool IsVirtualizing { get => (bool)GetPropertyValue(IsVirtualizingProperty)!; set => SetPropertyValue(IsVirtualizingProperty, value); }
+
+    /// <summary>
+    /// Gets or sets an optional explicit uniform item height used when <see cref="IsVirtualizing"/> is true.
+    /// </summary>
+    [Category(CategoryLayout)]
+    public float VirtualizingItemHeight { get => (float)GetPropertyValue(VirtualizingItemHeightProperty)!; set => SetPropertyValue(VirtualizingItemHeightProperty, value); }
+
+    /// <summary>
+    /// Gets the total number of logical items (works in both virtualized and non-virtualized modes).
+    /// </summary>
+    [Browsable(false)]
+    public int ItemCount => IsVirtualizing ? _virtualItems.Count : Items.Count();
+
+    /// <summary>
     /// Enumerates item visuals (excludes separator visuals).
     /// </summary>
     [Browsable(false)]
@@ -134,9 +180,97 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     [Browsable(false)]
     public ItemVisual? SelectedItem => Items.FirstOrDefault(v => v.IsSelected);
 
+    private CompositionColorBrush? GetSharedItemBrush()
+    {
+        var compositor = Compositor;
+        if (compositor == null)
+            return null;
+
+        var color = GetWindowTheme().ListBoxItemColor;
+        if (_sharedItemBrush == null || _sharedItemColor != color)
+        {
+            _sharedItemBrush?.Dispose();
+            _sharedItemColor = color;
+            _sharedItemBrush = compositor.CreateColorBrush(color.ToColor());
+        }
+        return _sharedItemBrush;
+    }
+
+    private CompositionColorBrush? GetSharedHoverBrush()
+    {
+        var compositor = Compositor;
+        if (compositor == null)
+            return null;
+
+        var color = GetWindowTheme().ListBoxHoverColor;
+        if (_sharedHoverBrush == null || _sharedHoverColor != color)
+        {
+            _sharedHoverBrush?.Dispose();
+            _sharedHoverColor = color;
+            _sharedHoverBrush = compositor.CreateColorBrush(color.ToColor());
+        }
+        return _sharedHoverBrush;
+    }
+
+    private CompositionColorBrush? GetSharedSelectedBrush()
+    {
+        var compositor = Compositor;
+        if (compositor == null)
+            return null;
+
+        var color = GetWindowTheme().SelectedColor;
+        if (_sharedSelectedBrush == null || _sharedSelectedColor != color)
+        {
+            _sharedSelectedBrush?.Dispose();
+            _sharedSelectedColor = color;
+            _sharedSelectedBrush = compositor.CreateColorBrush(color.ToColor());
+        }
+        return _sharedSelectedBrush;
+    }
+
+    private void DisposeSharedBrushes()
+    {
+        _sharedItemBrush?.Dispose();
+        _sharedItemBrush = null;
+        _sharedHoverBrush?.Dispose();
+        _sharedHoverBrush = null;
+        _sharedSelectedBrush?.Dispose();
+        _sharedSelectedBrush = null;
+    }
+
     /// <inheritdoc />
     protected override D2D_SIZE_F MeasureCore(D2D_SIZE_F constraint)
     {
+        if (IsVirtualizing)
+        {
+            var count = _virtualItems.Count;
+            if (count == 0)
+                return base.MeasureCore(constraint);
+
+            var explicitHeight = VirtualizingItemHeight;
+            if (explicitHeight.IsSet() && explicitHeight > 0)
+            {
+                _virtualItemHeight = explicitHeight;
+            }
+
+            if (_virtualItemHeight <= 0 || _virtualMaxWidth <= 0)
+            {
+                var sample = GetOrRealizeVirtualItem(0);
+                if (sample != null)
+                {
+                    sample.Measure(new D2D_SIZE_F(constraint.width, float.PositiveInfinity));
+                    if (_virtualItemHeight <= 0)
+                    {
+                        _virtualItemHeight = Math.Max(1f, sample.DesiredSize.height);
+                    }
+                    _virtualMaxWidth = Math.Max(_virtualMaxWidth, sample.DesiredSize.width);
+                }
+            }
+
+            var width = constraint.width.IsSet() ? Math.Max(_virtualMaxWidth, constraint.width) : _virtualMaxWidth;
+            return new D2D_SIZE_F(width, count * Math.Max(1f, _virtualItemHeight));
+        }
+
         var children = Children;
         var hasVisible = false;
         var childConstraint = new D2D_SIZE_F(constraint.width, float.PositiveInfinity);
@@ -173,6 +307,12 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     /// <inheritdoc />
     protected override void ArrangeCore(D2D_RECT_F finalRect)
     {
+        if (IsVirtualizing)
+        {
+            ArrangeVirtualItems(finalRect);
+            return;
+        }
+
         var children = Children;
         Visual? firstVisible = null;
         for (var i = 0; i < children.Count; i++)
@@ -214,6 +354,132 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             child.Arrange(bounds);
             top += h;
         }
+    }
+
+    private void ArrangeVirtualItems(D2D_RECT_F finalRect)
+    {
+        var count = _virtualItems.Count;
+        var itemHeight = _virtualItemHeight;
+        if (count == 0 || itemHeight <= 0)
+        {
+            base.ArrangeCore(finalRect);
+            return;
+        }
+
+        var viewTop = 0f;
+        var viewHeight = finalRect.Height;
+        if (Parent is Viewer viewer)
+        {
+            if (viewer._lastArrangeRect.HasValue)
+            {
+                viewTop = Math.Max(0f, -finalRect.top);
+                viewHeight = viewer._lastArrangeRect.Value.Height;
+            }
+            else if (viewer.ArrangedRect.IsValid)
+            {
+                viewTop = Math.Max(0f, -finalRect.top);
+                viewHeight = viewer.ArrangedRect.Height;
+            }
+        }
+
+        var first = Math.Max(0, (int)(viewTop / itemHeight) - VirtualizationOverscan);
+        var last = Math.Min(count - 1, (int)Math.Ceiling((viewTop + viewHeight) / itemHeight) + VirtualizationOverscan);
+
+        // Recycle containers that scrolled out of the active viewport window
+        List<int>? toRecycle = null;
+        foreach (var kv in _realizedItems)
+        {
+            if (kv.Key < first || kv.Key > last)
+            {
+                toRecycle ??= [];
+                toRecycle.Add(kv.Key);
+            }
+        }
+
+        if (toRecycle != null)
+        {
+            for (var i = 0; i < toRecycle.Count; i++)
+            {
+                var idx = toRecycle[i];
+                if (_realizedItems.TryGetValue(idx, out var container))
+                {
+                    _realizedItems.Remove(idx);
+                    container.IsVisible = false;
+                    _recycledItems.Push(container);
+                }
+            }
+        }
+
+        var width = finalRect.Width;
+        var measureConstraint = new D2D_SIZE_F(width, float.PositiveInfinity);
+        for (var idx = first; idx <= last; idx++)
+        {
+            var container = GetOrRealizeVirtualItem(idx);
+            if (container == null)
+                continue;
+
+            if (container.DesiredSize.IsInvalid || container.DesiredSize.height != itemHeight)
+            {
+                container.Measure(measureConstraint);
+            }
+            container.Arrange(D2D_RECT_F.Sized(0, idx * itemHeight, width, itemHeight));
+        }
+    }
+
+    private ItemVisual? GetOrRealizeVirtualItem(int index)
+    {
+        if (index < 0 || index >= _virtualItems.Count)
+            return null;
+
+        if (_realizedItems.TryGetValue(index, out var existing))
+        {
+            if (!existing.IsVisible)
+            {
+                existing.IsVisible = true;
+            }
+            return existing;
+        }
+
+        var binder = _activeVirtualBinder;
+        if (binder == null)
+            return null;
+
+        var data = _virtualItems[index];
+        var isLast = index == _virtualItems.Count - 1;
+        var ctx = new ListBoxDataBindContext(this, data, index, isLast);
+
+        ItemVisual? item;
+        if (_recycledItems.Count > 0)
+        {
+            item = _recycledItems.Pop();
+            item.Data = data;
+            ctx.ItemVisual = item;
+            ctx.DataVisual = item.Child;
+            item.IsVisible = true;
+            binder.DataItemVisualBinder?.Invoke(ctx);
+            UpdateItemSelection(item, _virtualSelectedIndices.Contains(index));
+            OnItemDataBound(this, new ValueEventArgs<ListBoxDataBindContext>(ctx));
+        }
+        else
+        {
+            binder.DataItemVisualCreator?.Invoke(ctx);
+            if (ctx.DataVisual == null || binder.ItemVisualAdder == null)
+                return null;
+
+            binder.ItemVisualAdder(ctx);
+            item = ctx.ItemVisual;
+            if (item == null)
+                return null;
+
+            item.Children.Add(ctx.DataVisual);
+            Children.Add(item);
+            binder.DataItemVisualBinder?.Invoke(ctx);
+            UpdateItemSelection(item, _virtualSelectedIndices.Contains(index));
+            OnItemDataBound(this, new ValueEventArgs<ListBoxDataBindContext>(ctx));
+        }
+
+        _realizedItems[index] = item;
+        return item;
     }
 
     /// <summary>
@@ -286,7 +552,7 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         {
             ValidateSelection();
         }
-        else if (property == DataSourceProperty)
+        else if (property == DataSourceProperty || property == IsVirtualizingProperty)
         {
             BindDataSource();
         }
@@ -303,11 +569,13 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     }
 
     private DataSource? _boundDataSource;
+    private bool _ownsBoundDataSource;
 
     /// <inheritdoc />
     protected override void OnDetachingFromComposition(object? sender, EventArgs e)
     {
         UnbindDataSource();
+        DisposeSharedBrushes();
         base.OnDetachingFromComposition(sender, e);
         Window!.ThemeDpiEvent -= OnThemeDpiEvent;
     }
@@ -315,9 +583,15 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     private void UnbindDataSource()
     {
         var bound = Interlocked.Exchange(ref _boundDataSource, null);
+        var owns = _ownsBoundDataSource;
+        _ownsBoundDataSource = false;
         if (bound != null)
         {
             bound.SourceChanged -= OnBoundDataSourceChanged;
+            if (owns)
+            {
+                bound.Dispose();
+            }
         }
     }
 
@@ -441,12 +715,31 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         {
             visual.DoWhenAttachedToComposition(() =>
             {
-                visual.RenderBrush = Compositor?.CreateColorBrush(GetWindowTheme().SelectedColor.ToColor());
+                visual.RenderBrush = GetSharedSelectedBrush();
             });
         }
         else
         {
-            visual.RenderBrush = Compositor?.CreateColorBrush(GetWindowTheme().ListBoxItemColor.ToColor());
+            visual.RenderBrush = GetSharedItemBrush();
+        }
+
+        if (IsVirtualizing)
+        {
+            foreach (var kv in _realizedItems)
+            {
+                if (ReferenceEquals(kv.Value, visual))
+                {
+                    if (visual.IsSelected)
+                    {
+                        _virtualSelectedIndices.Add(kv.Key);
+                    }
+                    else
+                    {
+                        _virtualSelectedIndices.Remove(kv.Key);
+                    }
+                    break;
+                }
+            }
         }
 
         return selected != visual.IsSelected;
@@ -577,6 +870,29 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         if (Parent?.Parent is not ScrollViewer sv)
             return false;
 
+        if (IsVirtualizing && _virtualItemHeight > 0)
+        {
+            var index = obj is ItemVisual iv ? _virtualItems.IndexOf(iv.Data) : _virtualItems.IndexOf(obj);
+            if (index < 0)
+                return false;
+
+            if (sv.ArrangedRect.IsValid)
+            {
+                sv.VerticalOffset = Math.Max(0f, (index + 1) * _virtualItemHeight + Margin.top - sv.ArrangedRect.Height);
+            }
+            else
+            {
+                sv.Arranged += onArrangedVirtual;
+            }
+
+            void onArrangedVirtual(object? sender, EventArgs e)
+            {
+                sv.Arranged -= onArrangedVirtual;
+                ScrollIntoView(obj);
+            }
+            return true;
+        }
+
         var visual = GetItemVisual(obj);
         if (visual == null)
             return false;
@@ -616,9 +932,17 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             return;
         }
 
-        var source = ds as DataSource ?? new DataSource(ds);
-        _boundDataSource = source;
-        source.SourceChanged += OnBoundDataSourceChanged;
+        if (ds is DataSource existingSource)
+        {
+            _boundDataSource = existingSource;
+            _ownsBoundDataSource = false;
+        }
+        else
+        {
+            _boundDataSource = new DataSource(ds);
+            _ownsBoundDataSource = true;
+        }
+        _boundDataSource.SourceChanged += OnBoundDataSourceChanged;
         UpdateDataSourceItems();
     }
 
@@ -630,6 +954,13 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         var ds = DataSource;
         var source = _boundDataSource;
         var selected = SelectedItems.Select(i => i.Data).ToArray();
+        _virtualItems.Clear();
+        _virtualSelectedIndices.Clear();
+        _realizedItems.Clear();
+        _recycledItems.Clear();
+        _virtualItemHeight = 0f;
+        _virtualMaxWidth = 0f;
+        _activeVirtualBinder = null;
         Children.Clear();
         if (ds != null && source != null)
         {
@@ -641,21 +972,38 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             lbdb?.SeparatorVisualCreator ??= CreateSeparatorVisual;
 
             var options = new DataSourceEnumerateOptions { Member = DataItemMember, Format = DataItemFormat };
-            object? last = null;
-            var lastSet = false;
-            foreach (var data in source.Enumerate(options))
+            if (IsVirtualizing)
             {
+                _activeVirtualBinder = binder;
+                foreach (var data in source.Enumerate(options))
+                {
+                    var idx = _virtualItems.Count;
+                    _virtualItems.Add(data);
+                    if (data is ISelectable selectable && selectable.IsSelected)
+                    {
+                        _virtualSelectedIndices.Add(idx);
+                    }
+                }
+                Invalidate(VisualPropertyInvalidateModes.Measure);
+            }
+            else
+            {
+                object? last = null;
+                var lastSet = false;
+                foreach (var data in source.Enumerate(options))
+                {
+                    if (lastSet)
+                    {
+                        bindItem(last, false);
+                    }
+                    last = data;
+                    lastSet = true;
+                }
+
                 if (lastSet)
                 {
-                    bindItem(last, false);
+                    bindItem(last, true);
                 }
-                last = data;
-                lastSet = true;
-            }
-
-            if (lastSet)
-            {
-                bindItem(last, true);
             }
 
             void bindItem(object? data, bool isLast)
@@ -755,15 +1103,10 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         item.ReceivesInputEvenWithModalShown = ReceivesInputEvenWithModalShown;
         item.DataBinder = DataBinder;
         item.ColorAnimationDuration = GetWindowTheme().SelectionBrushAnimationDuration;
-        item.RenderBrush = Compositor?.CreateColorBrush(GetWindowTheme().ListBoxItemColor.ToColor());
-
-        void updateHover()
-        {
-            item.HoverRenderBrush = item.IsSelected || !IsEnabled ? null : Compositor?.CreateColorBrush(GetWindowTheme().ListBoxHoverColor.ToColor());
-        }
+        item.RenderBrush = GetSharedItemBrush();
 
         item.IsSelectedChanged += OnItemIsSelectedChanged;
-        item.MouseOverChanged += (s, e) => updateHover();
+        item.MouseOverChanged += OnItemMouseOverChanged;
         item.Data = context.Data;
 
         var mode = SelectionMode;
@@ -775,6 +1118,14 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             }
         }
         context.ItemVisual = item;
+    }
+
+    private void OnItemMouseOverChanged(object? sender, ValueEventArgs<bool> e)
+    {
+        if (sender is ItemVisual item)
+        {
+            item.HoverRenderBrush = item.IsSelected || !IsEnabled ? null : GetSharedHoverBrush();
+        }
     }
 
     /// <summary>
