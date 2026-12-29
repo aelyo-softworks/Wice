@@ -15,6 +15,7 @@ public partial class TextPage : SampleListPage
     {
         get
         {
+            yield return new FastTextBoxSampleList();
             yield return new RichTextBoxSampleList();
             yield return new TextBoxSampleList();
 #if !NETFRAMEWORK

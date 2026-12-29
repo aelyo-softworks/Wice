@@ -127,6 +127,8 @@
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Sample.cs" Link="Samples\Sample.cs" />
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\SampleList.cs" Link="Samples\SampleList.cs" />
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\RichTextBoxSampleList.cs" Link="Samples\Text\RichTextBoxSampleList.cs" />
+	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\FastTextBoxSampleList.cs" Link="Samples\Text\FastTextBoxSampleList.cs" />
+	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\FastTextBox\LargeFastTextBoxSample.cs" Link="Samples\Text\FastTextBox\LargeFastTextBoxSample.cs" />
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\RichTextBox\DocumentRichTextBoxSample.cs" Link="Samples\Text\RichTextBox\DocumentRichTextBoxSample.cs" />
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\RichTextBox\EditableRichTextBoxSample.cs" Link="Samples\Text\RichTextBox\EditableRichTextBoxSample.cs" />
 	  <Compile Include="..\WiceAot.Samples.Gallery\Samples\Text\RichTextBox\RtfRichTextBoxSample.cs" Link="Samples\Text\RichTextBox\RtfRichTextBoxSample.cs" />
