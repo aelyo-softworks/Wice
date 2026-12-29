@@ -714,9 +714,10 @@ public static class UIExtensions
 
 #if NETFRAMEWORK
         using var surfaceInterop = surface.AsComObject<ICompositionDrawingSurfaceInterop>()!;
+        var dc = surfaceInterop.BeginDraw(rect);
         try
         {
-            using (var dc = surfaceInterop.BeginDraw(rect))
+            using (dc)
             {
                 drawAction(dc);
             }
@@ -727,9 +728,10 @@ public static class UIExtensions
         }
 #else
         using var interop = surface.AsComObject<ICompositionDrawingSurfaceInterop>();
+        var dc = interop.BeginDraw<ID2D1DeviceContext>(rect);
         try
         {
-            using (var dc = interop.BeginDraw<ID2D1DeviceContext>(rect))
+            using (dc)
             {
                 drawAction(dc);
             }

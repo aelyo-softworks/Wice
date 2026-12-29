@@ -1834,6 +1834,27 @@ private static IComObject&lt;IDWriteFontCollection&gt; GetCustomCollection()
     using var v = new Variant(unk, VARENUM.VT_UNKNOWN);
     rtb.Document!.Object.Open(v.Detached, 0, CP_UNICODE);
 }</sample>
+  <sample namespace="Samples.Text.RichTextBox.EditableRichTextBoxSample">void Layout(Visual parent)
+{
+    var rtb = new RichTextBox
+    {
+        IsEditable = true,
+        Options = TextHostOptions.Multiline | TextHostOptions.WordWrap,
+        FontSize = 11,
+        MinHeight = parent.Window!.DipsToPixels(100),
+        RenderBrush = Compositor!.CreateColorBrush(D3DCOLORVALUE.White.ToColor()),
+        Padding = parent.Window!.DipsToPixels(10),
+        Margin = parent.Window!.DipsToPixels(10)
+    };
+    parent.Children.Add(rtb);
+    Dock.SetDockType(rtb, DockType.Top);
+
+    rtb.RtfText = @"{\rtf1\ansi\deff0
+lortbl;\red0\green0\blue0;\red0\green102\blue204;}
+k here and start editing!\par
+\b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone , \cf2 undo/redo (Ctrl+Z/Y)\cf1 , and copy/paste!
+}";
+}</sample>
   <sample namespace="Samples.Text.RichTextBox.RtfRichTextBoxSample">void Layout(Visual parent)
 {
     var rtb = new RichTextBox();
@@ -1856,7 +1877,9 @@ private static IComObject&lt;IDWriteFontCollection&gt; GetCustomCollection()
   <sample namespace="Samples.Text.RichTextBox.SimpleRichTextBoxSample">void Layout(Visual parent)
 {
     var rtb = new RichTextBox();
-    rtb.FontSize = parent.Window!.DipsToPixels(10);
+
+    // RichTextBox.FontSize is in points, EM_SETZOOM handles DPI scaling.
+    rtb.FontSize = 10;
     parent.Children.Add(rtb);
     Dock.SetDockType(rtb, DockType.Top);
 

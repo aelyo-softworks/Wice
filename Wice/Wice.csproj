@@ -275,6 +275,7 @@
 	  <Compile Include="..\WiceAot\RenderVisual.cs" Link="RenderVisual.cs" />
 	  <Compile Include="..\WiceAot\ResourceManager.cs" Link="ResourceManager.cs" />
 	  <Compile Include="..\WiceAot\RichTextBox.cs" Link="RichTextBox.cs" />
+	  <Compile Include="..\WiceAot\RichTextBoxSaveFormat.cs" Link="RichTextBoxSaveFormat.cs" />
 	  <Compile Include="..\WiceAot\RoundedRectangle.cs" Link="RoundedRectangle.cs" />
 	  <Compile Include="..\WiceAot\ScrollBar.cs" Link="ScrollBar.cs" />
 	  <Compile Include="..\WiceAot\ScrollbarButton.cs" Link="ScrollbarButton.cs" />

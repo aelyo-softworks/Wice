@@ -238,6 +238,11 @@ public class Theme
     public virtual float MessageBoxPadding { get; set; } = 5;
 
     /// <summary>
+    /// Gets or sets the maximum width used by message boxes.
+    /// </summary>
+    public virtual float MessageBoxMaxWidth { get; set; } = 600;
+
+    /// <summary>
     /// Gets or sets the padding around state button lists.
     /// </summary>
     public virtual float StateButtonListPadding { get; set; } = 5;
@@ -597,6 +602,7 @@ public class Theme
         TitleBarFontSize = UIExtensions.DpiScale(TitleBarFontSize, oldDpi, newDpi);
         TitleBarMargin = UIExtensions.DpiScaleThickness(TitleBarMargin, oldDpi, newDpi);
         MessageBoxPadding = UIExtensions.DpiScale(MessageBoxPadding, oldDpi, newDpi);
+        MessageBoxMaxWidth = UIExtensions.DpiScale(MessageBoxMaxWidth, oldDpi, newDpi);
         StateButtonListPadding = UIExtensions.DpiScale(StateButtonListPadding, oldDpi, newDpi);
         RadioButtonBorderSize = UIExtensions.DpiScale(RadioButtonBorderSize, oldDpi, newDpi);
 

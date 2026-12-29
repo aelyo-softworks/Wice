@@ -32,13 +32,67 @@ public partial class MessageBox : DialogBox
     }
 
     /// <inheritdoc/>
+    protected override void OnAttachedToComposition(object? sender, EventArgs e)
+    {
+        base.OnAttachedToComposition(sender, e);
+        Window!.Resized += OnWindowResized;
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachingFromComposition(object? sender, EventArgs e)
+    {
+        Window!.Resized -= OnWindowResized;
+        base.OnDetachingFromComposition(sender, e);
+    }
+
+    /// <inheritdoc/>
+    protected override bool SetPropertyValue(BaseObjectProperty property, object? value, BaseObjectSetOptions? options = null)
+    {
+        if (!base.SetPropertyValue(property, value, options))
+            return false;
+
+        if (property == MaxWidthProperty && Window != null)
+        {
+            UpdateMessageTextLayout();
+        }
+        return true;
+    }
+
+    /// <inheritdoc/>
     protected override void OnThemeDpiEvent(object? sender, ThemeDpiEventArgs e)
     {
         base.OnThemeDpiEvent(sender, e);
+        UpdateMessageTextLayout();
+    }
+
+    private void OnWindowResized(object? sender, EventArgs e) => UpdateMessageTextLayout();
+
+    private void UpdateMessageTextLayout()
+    {
         var theme = GetWindowTheme();
+        var maxWidth = MaxWidth.IsSet() ? MaxWidth : theme.MessageBoxMaxWidth;
+        var margin = DialogContent.Margin;
+        var horizontalMargin = (margin.left.IsSet() ? margin.left : 0f) + (margin.right.IsSet() ? margin.right : 0f);
+
+        var window = Window;
+        if (window != null)
+        {
+            var windowWidth = window.ClientRect.Width;
+            if (windowWidth > 0)
+            {
+                var windowMax = windowWidth * 0.9f;
+                if (maxWidth > windowMax)
+                {
+                    maxWidth = windowMax;
+                }
+            }
+        }
+
+        var textMaxWidth = Math.Max(theme.ButtonMinWidth, maxWidth - horizontalMargin);
         foreach (var tb in DialogContent.Children.OfType<MessageTextBox>())
         {
             tb.Padding = D2D_RECT_F.Thickness(theme.MessageBoxPadding);
+            tb.MaxWidth = textMaxWidth;
         }
     }
 
@@ -63,6 +117,7 @@ public partial class MessageBox : DialogBox
 #if DEBUG
             Name = "messageBoxText",
 #endif
+            WordWrapping = DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_EMERGENCY_BREAK,
             Text = text
         };
 

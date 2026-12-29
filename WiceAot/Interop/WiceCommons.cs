@@ -40,7 +40,20 @@ public static partial class WiceCommons
     public const uint WM_RBUTTONDOWN = MessageDecoder.WM_RBUTTONDOWN;
     public const uint WM_LBUTTONUP = MessageDecoder.WM_LBUTTONUP;
     public const uint WM_LBUTTONDOWN = MessageDecoder.WM_LBUTTONDOWN;
+    public const uint EM_GETZOOM = MessageDecoder.WM_USER + 224;
     public const uint EM_SETZOOM = MessageDecoder.WM_USER + 225;
+    public const uint EM_SETEVENTMASK = MessageDecoder.EM_SETEVENTMASK;
+    public const uint EM_REDO = MessageDecoder.EM_REDO;
+    public const uint EM_CANREDO = MessageDecoder.EM_CANREDO;
+    public const uint EM_GETCHARFORMAT = MessageDecoder.EM_GETCHARFORMAT;
+    public const uint EM_SETCHARFORMAT = MessageDecoder.EM_SETCHARFORMAT;
+    public const uint SCF_SELECTION = 0x0001;
+    public const uint EM_EXGETSEL = MessageDecoder.EM_EXGETSEL;
+    public const uint EM_EXSETSEL = MessageDecoder.EM_EXSETSEL;
+    public const uint ENM_CHANGE = 0x00000001;
+    public const uint ENM_SELCHANGE = 0x00080000;
+    public const uint EN_CHANGE = 0x00000300;
+    public const uint EN_SELCHANGE = 0x00000702;
 
     public static bool HasNonWarpAdapter => DiagnosticsInformation.HasNonWarpAdapter;
     public static string? MsgToString(uint msg) => MessageDecoder.MsgToString((int)msg);
@@ -395,7 +408,20 @@ public static partial class WiceCommons
     public const uint WM_RBUTTONDOWN = MessageDecoder.WM_RBUTTONDOWN;
     public const uint WM_LBUTTONUP = MessageDecoder.WM_LBUTTONUP;
     public const uint WM_LBUTTONDOWN = MessageDecoder.WM_LBUTTONDOWN;
+    public const uint EM_GETZOOM = Constants.EM_GETZOOM;
     public const uint EM_SETZOOM = Constants.EM_SETZOOM;
+    public const uint EM_SETEVENTMASK = Constants.EM_SETEVENTMASK;
+    public const uint EM_REDO = Constants.EM_REDO;
+    public const uint EM_CANREDO = Constants.EM_CANREDO;
+    public const uint EM_GETCHARFORMAT = Constants.EM_GETCHARFORMAT;
+    public const uint EM_SETCHARFORMAT = Constants.EM_SETCHARFORMAT;
+    public const uint SCF_SELECTION = Constants.SCF_SELECTION;
+    public const uint EM_EXGETSEL = Constants.EM_EXGETSEL;
+    public const uint EM_EXSETSEL = Constants.EM_EXSETSEL;
+    public const uint ENM_CHANGE = Constants.ENM_CHANGE;
+    public const uint ENM_SELCHANGE = Constants.ENM_SELCHANGE;
+    public const uint EN_CHANGE = (uint)EN.EN_CHANGE;
+    public const uint EN_SELCHANGE = (uint)EN.EN_SELCHANGE;
 
     public static bool HasNonWarpAdapter => SystemInformation.HasNonWarpAdapter;
     public static string? MsgToString(uint msg) => MessageDecoder.MsgToString(msg);

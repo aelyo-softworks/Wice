@@ -15,6 +15,11 @@ public class KeyEventArgs(VIRTUAL_KEY vk, uint states) : HandledEventArgs
     public VIRTUAL_KEY Key { get; } = vk;
 
     /// <summary>
+    /// Gets the raw Win32 key state flags (<c>lParam</c>) for this event.
+    /// </summary>
+    internal uint RawStates { get; } = states;
+
+    /// <summary>
     /// Gets the character produced from <see cref="Key"/> using the current keyboard layout.
     /// </summary>
     public char Character { get; } = NativeWindow.VirtualKeyToCharacter(vk);
