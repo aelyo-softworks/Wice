@@ -120,7 +120,6 @@
     // use a custom complex object for demonstration
     var cus = SampleCustomer.Instance;
     pg.SelectedObject = cus;
-
 }</sample>
   <sample namespace="Samples.Effects.Contrast.ContrastSample">void Layout(Visual parent)
 {
@@ -735,9 +734,9 @@
 }</sample>
   <sample namespace="Samples.Layout.Border.BordersSample">void Layout(Visual parent)
 {
-gma warning disable IDE0017 // Simplify object initialization
+#pragma warning disable IDE0017 // Simplify object initialization
     var canvas = new Canvas();
-gma warning restore IDE0017 // Simplify object initialization
+#pragma warning restore IDE0017 // Simplify object initialization
     parent.Children.Add(canvas);
 
     var rnd = new Random(Environment.TickCount);
@@ -1373,7 +1372,6 @@ gma warning restore IDE0017 // Simplify object initialization
 }</sample>
   <sample namespace="Samples.Media.PdfView.PdfViewSample">void Layout(Visual parent)
 {
-
     var pdfView = new PdfView
     {
         HorizontalAlignment = Alignment.Center
@@ -1567,7 +1565,6 @@ gma warning restore IDE0017 // Simplify object initialization
     btn.Text.Text = "Drag me out of here!";
     stack.Children.Add(btn);
 
-
     var target = new TextBox
     {
         VerticalAlignment = Alignment.Near,
@@ -1736,31 +1733,39 @@ gma warning restore IDE0017 // Simplify object initialization
     // Wice provides a default function for default tooltips
     btn.ToolTipContentCreator = tt =&gt; Window.CreateDefaultToolTipContent(tt, "hello world");
 }</sample>
-  <sample namespace="Samples.Text.FastTextBox.LargeFastTextBoxSample">void Layout(Visual parent)
+  <sample namespace="Samples.Text.FastTextBox.EditableFastTextBoxSample">void Layout(Visual parent)
 {
-    var margin = parent.Window!.DipsToPixels(10);
-
-    var toolbar = new Dock
-    {
-        LastChildFill = false,
-        Margin = D2D_RECT_F.Thickness(margin, margin, margin, 0)
-    };
-    Dock.SetDockType(toolbar, DockType.Top);
-    parent.Children.Add(toolbar);
-
-    var status = new TextBox
-    {
-        Margin = D2D_RECT_F.Thickness(margin, parent.Window!.DipsToPixels(6), margin, parent.Window!.DipsToPixels(6)),
-        Text = "Loading..."
-    };
-    Dock.SetDockType(status, DockType.Top);
-    parent.Children.Add(status);
-
     var scrollViewer = new ScrollViewer
     {
         Height = parent.Window!.DipsToPixels(300),
-        Margin = D2D_RECT_F.Thickness(margin, 0, margin, margin),
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        RenderBrush = Compositor!.CreateColorBrush(D3DCOLORVALUE.White.ToColor())
+    };
+    Dock.SetDockType(scrollViewer, DockType.Top);
+    parent.Children.Add(scrollViewer);
+
+    var ftb = new FastTextBox
+    {
+        IsEditable = true,
+        AcceptsTab = true,
+        AcceptsReturn = true,
+        VerticalAlignment = Alignment.Near,
+        HorizontalAlignment = Alignment.Near,
+        FontFamilyName = "Consolas",
+        RenderBrush = Compositor!.CreateColorBrush(D3DCOLORVALUE.White.ToColor()),
+        Padding = parent.Window!.DipsToPixels(8)
+    };
+    scrollViewer.Viewer.Child = ftb;
+
+    ftb.Text = BuildEditableSampleText(20_000);
+}</sample>
+  <sample namespace="Samples.Text.FastTextBox.LargeFastTextBoxSample">void Layout(Visual parent)
+{
+    var scrollViewer = new ScrollViewer
+    {
+        Height = parent.Window!.DipsToPixels(300),
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        RenderBrush = Compositor!.CreateColorBrush(D3DCOLORVALUE.White.ToColor())
     };
     Dock.SetDockType(scrollViewer, DockType.Top);
     parent.Children.Add(scrollViewer);
@@ -1775,56 +1780,7 @@ gma warning restore IDE0017 // Simplify object initialization
     };
     scrollViewer.Viewer.Child = ftb;
 
-    var lastLine = -1;
-    var lastCount = -1;
-    void updateStatus()
-    {
-        if (ftb.Window == null)
-            return;
-
-        var count = ftb.LineCount;
-        var line = ftb.CurrentLineNumber + 1;
-        if (count == lastCount &amp;&amp; line == lastLine)
-            return;
-
-        lastCount = count;
-        lastLine = line;
-        status.Text = count &gt; 0
-            ? $"Lines: {count:N0} | Top line: {line:N0}"
-            : "Loading...";
-    }
-
-    ftb.Loaded += (s, e) =&gt; updateStatus();
-    ftb.Arranged += (s, e) =&gt; updateStatus();
-
-    void loadLines(int count)
-    {
-        lastLine = -1;
-        lastCount = -1;
-        status.Text = $"Loading {count:N0} lines...";
-        scrollViewer.VerticalOffset = 0;
-        scrollViewer.HorizontalOffset = 0;
-        ftb.Text = BuildSampleText(count);
-    }
-
-    addLoadButton("10,000 lines", 10_000);
-    addLoadButton("50,000 lines", 50_000);
-    addLoadButton("100,000 lines", 100_000);
-
-    void addLoadButton(string label, int count)
-    {
-        var btn = new Button
-        {
-            Margin = D2D_RECT_F.Thickness(0, 0, parent.Window!.DipsToPixels(8), 0),
-            Padding = D2D_RECT_F.Thickness(parent.Window!.DipsToPixels(8), parent.Window!.DipsToPixels(4))
-        };
-        btn.Text.Text = label;
-        btn.Click += (s, e) =&gt; loadLines(count);
-        Dock.SetDockType(btn, DockType.Left);
-        toolbar.Children.Add(btn);
-    }
-
-    loadLines(20_000);
+    ftb.Text = BuildSampleText(20_000);
 }</sample>
   <sample namespace="Samples.Text.Fonts.CustomFontSample">void Layout(Visual parent)
 {
@@ -1940,47 +1896,10 @@ private static IComObject&lt;IDWriteFontCollection&gt; GetCustomCollection()
     Dock.SetDockType(rtb, DockType.Top);
 
     rtb.RtfText = @"{\rtf1\ansi\deff0
-lortbl;\red0\green0\blue0;\red0\green102\blue204;}
-k here and start editing!\par
-\b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone , \cf2 undo/redo (Ctrl+Z/Y)\cf1 , and copy/paste!
-}";
-
-    var toolbar = new Dock
-    {
-        LastChildFill = false,
-        Margin = D2D_RECT_F.Thickness(parent.Window!.DipsToPixels(10), 0, parent.Window!.DipsToPixels(10), parent.Window!.DipsToPixels(10))
-    };
-    Dock.SetDockType(toolbar, DockType.Top);
-    parent.Children.Add(toolbar);
-
-    addSaveButton("Save Text", RichTextBoxSaveFormat.Text, ".txt");
-    addSaveButton("Save RTF", RichTextBoxSaveFormat.Rtf, ".rtf");
-    addSaveButton("Save HTML", RichTextBoxSaveFormat.Html, ".html");
-
-    void addSaveButton(string label, RichTextBoxSaveFormat format, string extension)
-    {
-        var btn = new Button
-        {
-            Margin = D2D_RECT_F.Thickness(0, 0, parent.Window!.DipsToPixels(8), 0),
-            Padding = D2D_RECT_F.Thickness(parent.Window!.DipsToPixels(8), parent.Window!.DipsToPixels(4))
-        };
-        btn.Icon.Text = MDL2GlyphResource.Save;
-        btn.Text.Text = label;
-        btn.Click += (s, e) =&gt;
-        {
-            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WiceRichTextBox" + extension);
-            rtb.Save(path, format);
-            var content = File.ReadAllText(path);
-            if (content.Length &gt; 600)
-            {
-                content = content.Substring(0, 600) + "...";
-            }
-
-            MessageBox.Show(parent.Window!, $"Saved {format} to:\n{path}\n\n{content}", label);
-        };
-        Dock.SetDockType(btn, DockType.Left);
-        toolbar.Children.Add(btn);
-    }
+        {\colortbl;\red0\green0\blue0;\red0\green102\blue204;}
+        Click here and start editing!\par
+        Try \b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone , \cf2 undo/redo (Ctrl+Z/Y)\cf1 , and copy/paste!
+        }";
 }</sample>
   <sample namespace="Samples.Text.RichTextBox.RtfRichTextBoxSample">void Layout(Visual parent)
 {

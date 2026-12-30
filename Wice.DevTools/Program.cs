@@ -70,6 +70,7 @@ class Program
             string tabs = null;
             var index = -1;
             var wholeRemark = false;
+            var removingBlock = false;
             foreach (var line in File.ReadAllLines(System.IO.Path.Combine(fp, path)))
             {
                 if (tabs == null)
@@ -94,7 +95,7 @@ class Program
                         continue;
                     }
 
-                    if (line.Length > index)
+                    if (line.Length > index && line.StartsWith(tabs, StringComparison.Ordinal))
                     {
                         addLine(line.Substring(index));
                     }
@@ -108,7 +109,19 @@ class Program
 
                 void addLine(string l)
                 {
-                    if (l.IndexOf("remove from display", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (l.IndexOf("remove from display start", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        removingBlock = true;
+                        return;
+                    }
+
+                    if (l.IndexOf("remove from display end", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        removingBlock = false;
+                        return;
+                    }
+
+                    if (removingBlock || l.IndexOf("remove from display", StringComparison.OrdinalIgnoreCase) >= 0)
                         return;
 
                     l = l.Replace("Wice.", string.Empty); //trick because some samples must use a namespace
@@ -121,6 +134,17 @@ class Program
                             l = l.Substring(remPos + 2);
                         }
                     }
+
+                    if (string.IsNullOrWhiteSpace(l))
+                    {
+                        if (lines.Count > 0 && (string.IsNullOrWhiteSpace(lines[lines.Count - 1]) || lines[lines.Count - 1].Trim() == "{"))
+                            return;
+                    }
+                    else if (l.Trim() == "}" && lines.Count > 0 && string.IsNullOrWhiteSpace(lines[lines.Count - 1]))
+                    {
+                        lines.RemoveAt(lines.Count - 1);
+                    }
+
                     lines.Add(l);
                 }
             }

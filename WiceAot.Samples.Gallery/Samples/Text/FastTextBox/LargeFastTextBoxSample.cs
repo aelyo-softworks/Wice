@@ -6,6 +6,7 @@ public partial class LargeFastTextBoxSample : Sample
 
     public override void Layout(Visual parent)
     {
+        // remove from display start
         var margin = parent.Window!.DipsToPixels(10);
 
         var toolbar = new Dock
@@ -23,12 +24,14 @@ public partial class LargeFastTextBoxSample : Sample
         };
         Dock.SetDockType(status, DockType.Top);
         parent.Children.Add(status);
+        // remove from display end
 
         var scrollViewer = new Wice.ScrollViewer
         {
             Height = parent.Window!.DipsToPixels(300),
-            Margin = D2D_RECT_F.Thickness(margin, 0, margin, margin),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            Margin = D2D_RECT_F.Thickness(margin, 0, margin, margin), // remove from display
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            RenderBrush = Compositor!.CreateColorBrush(D3DCOLORVALUE.White.ToColor())
         };
         Dock.SetDockType(scrollViewer, DockType.Top);
         parent.Children.Add(scrollViewer);
@@ -43,6 +46,7 @@ public partial class LargeFastTextBoxSample : Sample
         };
         scrollViewer.Viewer.Child = ftb;
 
+        // remove from display start
         var lastLine = -1;
         var lastCount = -1;
         void updateStatus()
@@ -92,7 +96,8 @@ public partial class LargeFastTextBoxSample : Sample
             toolbar.Children.Add(btn);
         }
 
-        loadLines(20_000);
+        // remove from display end
+        ftb.Text = BuildSampleText(20_000);
     }
 
     private static string BuildSampleText(int lineCount)
@@ -102,7 +107,7 @@ public partial class LargeFastTextBoxSample : Sample
         {
             sb.Append("Line ");
             sb.Append(i.ToString("D6", CultureInfo.InvariantCulture));
-            sb.Append(": FastTextBox virtualized viewport rendering sample — row ");
+            sb.Append(": FastTextBox virtualized viewport rendering sample, row ");
             sb.Append(i);
             if (i < lineCount)
             {

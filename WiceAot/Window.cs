@@ -4300,11 +4300,23 @@ public partial class Window : Canvas, ITitleBarParent
         if (!visual.DisablePointerEvents)
         {
             var tree = _visualsTree;
-            if (tree != null && (!ReferenceEquals(visual._lastHitTestTree, tree) || visual._lastHitTestBounds != renderBounds))
+            if (tree != null)
             {
-                tree.Move(visual, renderBounds);
-                visual._lastHitTestTree = tree;
-                visual._lastHitTestBounds = renderBounds;
+                if (renderBounds.IsEmpty)
+                {
+                    if (visual._lastHitTestTree != null)
+                    {
+                        visual._lastHitTestTree.Remove(visual);
+                        visual._lastHitTestTree = null;
+                        visual._lastHitTestBounds = D2D_RECT_F.Invalid;
+                    }
+                }
+                else if (!ReferenceEquals(visual._lastHitTestTree, tree) || visual._lastHitTestBounds != renderBounds)
+                {
+                    tree.Move(visual, renderBounds);
+                    visual._lastHitTestTree = tree;
+                    visual._lastHitTestBounds = renderBounds;
+                }
             }
 
             // vtree is recomputed, remove the tooltip

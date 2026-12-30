@@ -329,35 +329,46 @@ public abstract class RenderVisual : Visual
         }
     }
 
+    /// <summary>
+    /// Marks the Direct2D drawing surface dirty so the next render pass redraws it.
+    /// </summary>
+    protected void MarkSurfaceDirty() => _surfaceDirty = true;
+
+    /// <summary>
+    /// Clamps the composition visual surface size when it exceeds backend limits or viewport bounds.
+    /// </summary>
+    /// <param name="size">The requested render size.</param>
+    /// <param name="maxed">Set to <see langword="true"/> when either dimension was clamped.</param>
+    /// <returns>The clamped composition surface size.</returns>
+    protected virtual D2D_SIZE_F ClampCompositionSurfaceSize(D2D_SIZE_F size, out bool maxed)
+    {
+        // MaximumBitmapSize is 16384, remove 2 to stay below the internal DComp limit.
+        var max = Window.MaximumBitmapSize - 2;
+        maxed = false;
+        if (size.width > max)
+        {
+            size.width = max;
+            maxed = true;
+        }
+
+        if (size.height > max)
+        {
+            size.height = max;
+            maxed = true;
+        }
+
+        return size;
+    }
+
     /// <inheritdoc/>
     protected override void SetCompositionVisualSizeAndOffset(ContainerVisual visual)
     {
         ExceptionExtensions.ThrowIfNull(visual, nameof(visual));
 
-        // I don't think it's documented but experience shows sprite visuals (backed by DirectX texture) width or height
-        // must be below D2D bitmap limit (which is 16384), with a slight 2px offset
-        // (if we declare a visual of 16384, max DirectX, it becomes 16386 at DirectX11 level for some reason...)
-        // So if with or height are over this limit, we must use a transform to scale the visual instead of DComp's offset
-
         var rr = RelativeRenderRect;
-        var maxed = false;
+        var size = ClampCompositionSurfaceSize(rr.Size, out var maxed);
         if (!SuspendedCompositionParts.HasFlag(CompositionUpdateParts.Size))
         {
-            // MaximumBitmapSize is 16384, remove 2 to be sure we are below internal DComp limit
-            var max = Window.MaximumBitmapSize - 2;
-            var size = rr.Size;
-            if (size.width > max)
-            {
-                size.width = max;
-                maxed = true;
-            }
-
-            if (size.height > max)
-            {
-                size.height = max;
-                maxed = true;
-            }
-
             var vecSize = size.ToVector2();
             if (!_hasLastCompositionSize || _lastCompositionSize != vecSize)
             {

@@ -578,8 +578,9 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
     /// </summary>
     protected virtual void CloseValueWindow()
     {
-        _valueWindow?.Close();
-        _valueWindow = null;
+        Interlocked.Exchange(ref _hideValueWindow, null)?.Dispose();
+        var valueWindow = Interlocked.Exchange(ref _valueWindow, null);
+        valueWindow?.Close();
     }
 
     /// <inheritdoc/>
@@ -588,8 +589,7 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
         base.IsFocusedChanged(newValue);
         if (!newValue)
         {
-            _hideValueWindow?.Dispose();
-            _hideValueWindow = null;
+            CloseValueWindow();
         }
     }
 
@@ -600,20 +600,25 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
     /// <param name="e">An object that contains the event data.</param>
     protected virtual void OnThumbDragCompleted(object? sender, EventArgs e)
     {
-        if (IsEnabled && SnapToTicks)
+        try
         {
-            var steps = GetSteps();
-            if (steps.Count <= 1)
-                return;
+            if (IsEnabled && SnapToTicks)
+            {
+                var steps = GetSteps();
+                if (steps.Count <= 1)
+                    return;
 
-            var nearest = steps.OrderBy(s => T.Abs(s - Value)).FirstOrDefault();
-            if (nearest == null)
-                return;
+                var nearest = steps.OrderBy(s => T.Abs(s - Value)).FirstOrDefault();
+                if (nearest == null)
+                    return;
 
-            Value = nearest;
+                Value = nearest;
+            }
         }
-
-        CloseValueWindow();
+        finally
+        {
+            CloseValueWindow();
+        }
     }
 
     /// <summary>
@@ -627,7 +632,7 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
         if (!IsEnabled)
             return;
 
-        _hideValueWindow?.Dispose();
+        Interlocked.Exchange(ref _hideValueWindow, null)?.Dispose();
         Focus();
         if (!TryConvertToSingle(Value - MinValue, out var value))
             return;
@@ -810,7 +815,13 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
 
         if (property == IsEnabledProperty)
         {
-            UpdateIsEnabledStyle(null, (bool)value!);
+            var enabled = (bool)value!;
+            if (!enabled)
+            {
+                CloseValueWindow();
+            }
+
+            UpdateIsEnabledStyle(null, enabled);
             return true;
         }
 
@@ -956,14 +967,20 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
         if (e.Handled && EnableValueWindow)
         {
             ShowValueWindow();
-            _hideValueWindow?.Dispose();
+            Interlocked.Exchange(ref _hideValueWindow, null)?.Dispose();
             if (ValueWindowHideTimeout > 0)
             {
+                var win = Window;
                 _hideValueWindow = new Timer(_ =>
                 {
-                    CloseValueWindow();
-                    _hideValueWindow?.Dispose();
-                    _hideValueWindow = null;
+                    if (win != null)
+                    {
+                        win.RunTaskOnMainThread(CloseValueWindow);
+                    }
+                    else
+                    {
+                        CloseValueWindow();
+                    }
                 }, null, ValueWindowHideTimeout, Timeout.Infinite);
             }
         }
@@ -1215,8 +1232,16 @@ public partial class Slider<[DynamicallyAccessedMembers(DynamicallyAccessedMembe
     }
 
     /// <inheritdoc/>
+    protected override void OnDetachingFromParent(object? sender, EventArgs e)
+    {
+        CloseValueWindow();
+        base.OnDetachingFromParent(sender, e);
+    }
+
+    /// <inheritdoc/>
     protected override void OnDetachingFromComposition(object? sender, EventArgs e)
     {
+        CloseValueWindow();
         base.OnDetachingFromComposition(sender, e);
         Window!.ThemeDpiEvent -= OnThemeDpiEvent;
     }

@@ -22,7 +22,7 @@ public partial class SampleListVisual : Titled
         Children.Add(sv);
 
         // a dock for all sample visuals
-        _dock.HorizontalAlignment = Alignment.Near;
+        _dock.HorizontalAlignment = Alignment.Stretch;
         _dock.VerticalAlignment = Alignment.Near;
         sv.Child = _dock;
 

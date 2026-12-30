@@ -658,11 +658,23 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
     public virtual void Unselect(object? obj) => UnselectChild(GetItemVisual(obj));
     private void UnselectChild(ItemVisual? obj)
     {
-        if (SelectionMode == SelectionMode.Single && !AllowUnselect)
-            return;
-
         if (obj == null)
             return;
+
+        if (SelectionMode == SelectionMode.Single && !AllowUnselect)
+        {
+            var prev = obj.RaiseIsSelectedChanged;
+            obj.RaiseIsSelectedChanged = false;
+            try
+            {
+                UpdateItemSelection(obj, true);
+            }
+            finally
+            {
+                obj.RaiseIsSelectedChanged = prev;
+            }
+            return;
+        }
 
         if (UpdateItemSelection(obj, false) || !SelectedItems.Any())
         {
@@ -1143,83 +1155,46 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
         }
     }
 
-    private int GetFocusedIndex() => Children.IndexOf(c => c.IsFocusedOrAnyChildrenFocused);
-
     /// <inheritdoc/>
     protected override void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!IsEnabled)
+        if (!IsEnabled || !IsFocusedOrAnyChildrenFocused)
             return;
 
-        if (Children.Count > 0)
+        var items = Items.Where(i => i.IsVisible).ToList();
+        if (items.Count > 0)
         {
-            Visual? newChild = null;
+            ItemVisual? newChild = null;
             int index;
             switch (e.Key)
             {
                 case VIRTUAL_KEY.VK_DOWN:
-                    index = GetFocusedIndex();
-                    if (index < 0)
-                    {
-                        newChild = Children[0];
-                    }
-                    else
-                    {
-                        if ((index + 1) < Children.Count)
-                        {
-                            newChild = Children[index + 1];
-                        }
-                        else
-                        {
-                            newChild = Children[0];
-                        }
-                    }
+                    index = items.FindIndex(c => c.IsFocusedOrAnyChildrenFocused);
+                    newChild = index < 0 || index + 1 >= items.Count ? items[0] : items[index + 1];
                     e.Handled = true;
                     break;
 
                 case VIRTUAL_KEY.VK_UP:
-                    index = GetFocusedIndex();
-                    if (index < 0)
-                    {
-                        newChild = Children[0];
-                    }
-                    else
-                    {
-                        if ((index - 1) >= 0)
-                        {
-                            newChild = Children[index - 1];
-                        }
-                        else
-                        {
-#if NETFRAMEWORK
-                            newChild = Children[Children.Count - 1];
-#else
-                            newChild = Children[^1];
-#endif
-                        }
-                    }
+                    index = items.FindIndex(c => c.IsFocusedOrAnyChildrenFocused);
+                    newChild = index < 0 ? items[0] : (index - 1 >= 0 ? items[index - 1] : items[items.Count - 1]);
                     e.Handled = true;
                     break;
 
                 case VIRTUAL_KEY.VK_HOME:
-                    newChild = Children[0];
+                    newChild = items[0];
                     e.Handled = true;
                     break;
 
                 case VIRTUAL_KEY.VK_END:
-#if NETFRAMEWORK
-                    newChild = Children[Children.Count - 1];
-#else
-                    newChild = Children[^1];
-#endif
+                    newChild = items[items.Count - 1];
                     e.Handled = true;
                     break;
 
                 case VIRTUAL_KEY.VK_SPACE:
-                    index = GetFocusedIndex();
+                    index = items.FindIndex(c => c.IsFocusedOrAnyChildrenFocused);
                     if (index >= 0)
                     {
-                        Toggle(Children[index] as ItemVisual);
+                        Toggle(items[index]);
                     }
                     e.Handled = true;
                     break;
@@ -1229,9 +1204,9 @@ public partial class ListBox : Visual, IDataSourceVisual, ISelectorVisual
             {
                 newChild.Focus();
                 ScrollIntoView(newChild);
-                if (SelectionMode == SelectionMode.Single && newChild is ItemVisual itemVisual)
+                if (SelectionMode == SelectionMode.Single)
                 {
-                    SelectChild(itemVisual);
+                    SelectChild(newChild);
                 }
             }
         }

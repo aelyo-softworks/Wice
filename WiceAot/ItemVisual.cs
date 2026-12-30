@@ -43,6 +43,19 @@ public partial class ItemVisual : Border, IOneChildParent, IFocusableParent, ISe
     [Category(CategoryBehavior)]
     public bool IsSelected { get => (bool)GetPropertyValue(IsSelectedProperty)!; set => SetPropertyValue(IsSelectedProperty, value); }
 
+    /// <inheritdoc/>
+    public override bool IsFocusable
+    {
+        get
+        {
+            if (TryGetPropertyValue(IsFocusableProperty, out var value))
+                return (bool)value!;
+
+            return Child?.IsFocusable != true;
+        }
+        set => base.IsFocusable = value;
+    }
+
     Visual? IFocusableParent.FocusableVisual => Child;
     float? IFocusableParent.FocusOffset => null;
 
@@ -97,11 +110,12 @@ public partial class ItemVisual : Border, IOneChildParent, IFocusableParent, ISe
     /// <inheritdoc/>
     protected override void OnMouseButtonDown(object? sender, MouseButtonEventArgs e)
     {
-        if (Parent?.IsEnabled == false)
+        if (Parent?.IsEnabled == false || e.Button != MouseButton.Left)
             return;
 
         IsSelected = !IsSelected;
-        Child?.Focus();
+        Focus();
+        e.Handled = true;
         base.OnMouseButtonDown(sender, e);
     }
 }

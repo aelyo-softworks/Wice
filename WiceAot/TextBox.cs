@@ -552,15 +552,46 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     }
 
     /// <summary>
+    /// Gets a value indicating whether any subscriber is listening to text or value change notifications.
+    /// </summary>
+    protected bool HasTextChangedSubscribers => (RaiseTextChanged && TextChanged != null) || (RaiseValueChanged && _valueChanged != null);
+
+    /// <summary>
+    /// Records that the text has been modified and raises change notifications according to <see cref="TextChangedTrigger"/>.
+    /// </summary>
+    protected void NotifyTextModified()
+    {
+        _textHasChanged = true;
+        if (TextChangedTrigger != EventTrigger.LostFocus &&
+            TextChangedTrigger != EventTrigger.LostFocusOrReturnPressed)
+        {
+            if (HasTextChangedSubscribers)
+            {
+                OnTextChanged(this, new ValueEventArgs<string>(Text));
+            }
+            else
+            {
+                _textHasChanged = false;
+            }
+        }
+    }
+
+    /// <summary>
     /// Commits any pending text changes and raises the <see cref="TextChanged"/> event if applicable.
     /// </summary>
     public virtual void CommitChanges()
     {
         if (_textHasChanged)
         {
-            OnTextChanged(this, new ValueEventArgs<string>(Text));
+            if (HasTextChangedSubscribers)
+            {
+                OnTextChanged(this, new ValueEventArgs<string>(Text));
+            }
+            else
+            {
+                _textHasChanged = false;
+            }
         }
-        _textHasChanged = false;
     }
 
     /// <summary>
@@ -729,9 +760,6 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
             var padding = Padding;
             var rc = GetCaretRect();
             rc.Move(_origin);
-            caret.Width = rc.Width;
-            caret.Height = rc.Height;
-
             var ar = AbsoluteRenderRect;
             var x = ar.left + rc.left;
             var y = ar.top + rc.top;
@@ -745,6 +773,30 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
                 y += padding.top;
             }
 
+            var caretWidth = rc.Width;
+            var caretHeight = rc.Height;
+            var clip = ParentsAbsoluteClipRect;
+            if (clip.HasValue)
+            {
+                var c = clip.Value;
+                var caretTop = Math.Max(y, c.top);
+                var caretBottom = Math.Min(y + caretHeight, c.bottom);
+                var caretLeft = Math.Max(x, c.left);
+                var caretRight = Math.Min(x + caretWidth, c.right);
+                if (caretBottom <= caretTop || caretRight <= caretLeft)
+                {
+                    caret.IsVisible = false;
+                    return;
+                }
+
+                x = caretLeft;
+                y = caretTop;
+                caretWidth = caretRight - caretLeft;
+                caretHeight = caretBottom - caretTop;
+            }
+
+            caret.Width = caretWidth;
+            caret.Height = caretHeight;
             caret.Location = new D2D_POINT_2F(x, y);
             caret.IsVisible = true;
             Window?.NativeIfCreated?.SetImmCompositionWindowPosition(new POINT(x, y));
@@ -1302,6 +1354,16 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         return context.CreateSolidColorBrush(middle);
     }
 
+    /// <summary>
+    /// Gets the size of the visible surface used for clipping and layout during rendering.
+    /// </summary>
+    protected virtual D2D_SIZE_F GetRenderSurfaceSize() => RelativeRenderRect.Size;
+
+    /// <summary>
+    /// Gets an additional origin offset applied when drawing text and selection highlights.
+    /// </summary>
+    protected virtual D2D_POINT_2F GetRenderOriginOffset() => default;
+
     /// <inheritdoc/>
     protected internal override void RenderCore(RenderContext context)
     {
@@ -1327,7 +1389,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
 
         var padding = Padding;
         var origin = _origin;
-        var rr = RelativeRenderRect.Size;
+        var rr = GetRenderSurfaceSize();
         var clip = new D2D_RECT_F(rr);
 
         if (padding.left.IsSet() && padding.left > 0)
@@ -1360,6 +1422,10 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         if (layout == null)
             return;
 
+        var originOffset = GetRenderOriginOffset();
+        origin.x += originOffset.x;
+        origin.y += originOffset.y;
+
         ApplyRanges(context);
         var clipText = ClipText;
         if (clipText)
@@ -1372,7 +1438,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
             // draw selection
             if (RenderSelection)
             {
-                var caretRange = GetSelectionRange();
+                var caretRange = GetRenderSelectionRange();
                 if (caretRange.length > 0)
                 {
 #if NETFRAMEWORK
@@ -1482,7 +1548,10 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         }
     }
 
-    private void PostponeCaret()
+    /// <summary>
+    /// Resets the caret blink timer when the visual is focused and editable.
+    /// </summary>
+    protected void PostponeCaret()
     {
         if (IsFocused && IsEditable)
         {
@@ -1495,10 +1564,17 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         }
     }
 
+    /// <summary>
+    /// Gets a value indicating whether base <see cref="TextBox"/> keyboard and mouse editing handlers should run.
+    /// </summary>
+    protected virtual bool UseBaseInputHandling => true;
+
     /// <inheritdoc/>
     protected override void OnKeyDown(object? sender, KeyEventArgs e)
     {
         base.OnKeyDown(sender, e);
+        if (!UseBaseInputHandling)
+            return;
         var shift = NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_SHIFT);
         var control = NativeWindow.IsKeyPressed(VIRTUAL_KEY.VK_CONTROL);
         var key = e.Key;
@@ -1792,7 +1868,10 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         _origin.y = Math.Min(0, y);
     }
 
-    private float GetFontSize() => Application.CurrentResourceManager.GetFontSize(GetWindowTheme(), FontSize);
+    /// <summary>
+    /// Gets the resolved font size in pixels for the current theme.
+    /// </summary>
+    protected float GetFontSize() => Application.CurrentResourceManager.GetFontSize(GetWindowTheme(), FontSize);
 
     /// <inheritdoc/>
     protected override void OnMouseWheel(object? sender, MouseWheelEventArgs e)
@@ -1833,6 +1912,9 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     protected override void OnMouseLeave(object? sender, MouseEventArgs e)
     {
         base.OnMouseLeave(sender, e);
+        if (!UseBaseInputHandling)
+            return;
+
         _selecting = false;
     }
 
@@ -1840,7 +1922,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     protected override void OnMouseButtonDown(object? sender, MouseButtonEventArgs e)
     {
         base.OnMouseButtonDown(sender, e);
-        if (!IsEnabled)
+        if (!UseBaseInputHandling || !IsEnabled || (!IsEditable && !IsFocusable))
             return;
 
         if (e.Button == MouseButton.Left)
@@ -1857,6 +1939,8 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     protected override void OnMouseButtonUp(object? sender, MouseButtonEventArgs e)
     {
         base.OnMouseButtonUp(sender, e);
+        if (!UseBaseInputHandling)
+            return;
         if (e.Button == MouseButton.Left)
         {
             Window.ReleaseMouseCapture();
@@ -1868,7 +1952,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     protected override void OnMouseMove(object? sender, MouseEventArgs e)
     {
         base.OnMouseMove(sender, e);
-        if (!IsEnabled)
+        if (!UseBaseInputHandling || !IsEnabled)
             return;
 
         if (_selecting)
@@ -1887,7 +1971,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     protected override void OnKeyPress(object? sender, KeyPressEventArgs e)
     {
         base.OnKeyPress(sender, e);
-        if (!HandleChar(e))
+        if (!UseBaseInputHandling || !HandleChar(e))
             return;
 
         if (!IsEditable || !IsEnabled || !IsFocused)
@@ -1905,7 +1989,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     /// </summary>
     /// <param name="text">The text to insert.</param>
     /// <param name="position">Optional absolute character index. When null, uses caret position.</param>
-    public void InsertText(string text, int? position = null)
+    public virtual void InsertText(string text, int? position = null)
     {
         if (!position.HasValue)
         {
@@ -1923,7 +2007,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     /// Removes text starting at <paramref name="position"/> for <paramref name="lengthToRemove"/> characters
     /// (or to the end when null).
     /// </summary>
-    public void RemoveText(int position, int? lengthToRemove = null)
+    public virtual void RemoveText(int position, int? lengthToRemove = null)
     {
 #if NETFRAMEWORK
         if (position < 0)
@@ -1941,7 +2025,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     /// <param name="mode">The movement/selection mode.</param>
     /// <param name="advance">Optional count used by some modes (e.g., characters to move).</param>
     /// <param name="extend">Whether to extend the selection (Shift-like behavior).</param>
-    public void Select(TextBoxSetSelection mode, int? advance = 0, bool extend = false) => SetSelection(mode, (uint?)advance, extend);
+    public virtual void Select(TextBoxSetSelection mode, int? advance = 0, bool extend = false) => SetSelection(mode, (uint?)advance, extend);
 
     /// <summary>
     /// Undoes the last edit operation if available.
@@ -2840,7 +2924,10 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
         }
     }
 
-    private IViewerParent? GetViewerParent() => Parent is Viewer viewer ? viewer.Parent as ScrollViewer : null;
+    /// <summary>
+    /// Gets the enclosing <see cref="ScrollViewer"/> when this visual is hosted in a <see cref="Viewer"/>.
+    /// </summary>
+    protected IViewerParent? GetViewerParent() => Parent is Viewer viewer ? viewer.Parent as ScrollViewer : null;
 
     /// <summary>
     /// Captures the formatting at the caret position so that new input inherits the preceding style.
@@ -3000,7 +3087,7 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     /// <summary>
     /// Returns the currently selected text, or an empty string if nothing is selected.
     /// </summary>
-    public string GetSelectionText()
+    public virtual string GetSelectionText()
     {
         var selection = GetSelectionRange();
         if (selection.length == 0)
@@ -3010,9 +3097,14 @@ public partial class TextBox : RenderVisual, ITextFormat, ITextBoxProperties, IV
     }
 
     /// <summary>
-    /// Returns the current selection range as <see cref="DWRITE_TEXT_RANGE"/>, normalized (start &lt;= end) and clamped to text length.
+    /// Gets the selection range in the coordinates of the currently rendered text layout.
     /// </summary>
-    public DWRITE_TEXT_RANGE GetSelectionRange()
+    protected virtual DWRITE_TEXT_RANGE GetRenderSelectionRange() => GetSelectionRange();
+
+    /// <summary>
+    /// Gets the current selection range as <see cref="DWRITE_TEXT_RANGE"/>, normalized (start &lt;= end) and clamped to text length.
+    /// </summary>
+    public virtual DWRITE_TEXT_RANGE GetSelectionRange()
     {
         // Returns a valid range of the current selection, regardless of whether the caret or anchor is first.
         var caretBegin = _charAnchor;

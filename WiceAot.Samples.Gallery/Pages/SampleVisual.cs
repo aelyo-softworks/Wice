@@ -13,6 +13,7 @@ public partial class SampleVisual : Dock
         var desc = sample.Description.Nullify();
         if (desc != null)
         {
+            _description.WordWrapping = DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_WHOLE_WORD;
             _description.Text = desc;
             SetDockType(_description, DockType.Top);
             Children.Add(_description);

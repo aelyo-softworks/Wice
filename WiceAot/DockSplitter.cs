@@ -93,7 +93,7 @@ public partial class DockSplitter : Visual
     protected override D2D_RECT_F GetHitTestBounds(D2D_RECT_F defaultBounds)
     {
         var bounds = base.GetHitTestBounds(defaultBounds);
-        if (HitTestTolerance != 0)
+        if (!bounds.IsEmpty && HitTestTolerance != 0)
         {
             bounds.left -= HitTestTolerance;
             bounds.top -= HitTestTolerance;

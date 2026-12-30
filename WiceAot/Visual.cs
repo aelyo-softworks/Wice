@@ -3804,7 +3804,38 @@ public partial class Visual : BaseObject
     /// <summary>
     /// Allows a subclass to customize the hit test bounds; by default returns <paramref name="defaultBounds"/>.
     /// </summary>
-    protected virtual D2D_RECT_F GetHitTestBounds(D2D_RECT_F defaultBounds) => defaultBounds;
+    /// <summary>
+    /// Computes the hit-test bounds for this visual, clipped by all clipping ancestors.
+    /// </summary>
+    /// <param name="defaultBounds">The unclipped render bounds in window coordinates.</param>
+    /// <returns>The effective hit-test bounds.</returns>
+    protected virtual D2D_RECT_F GetHitTestBounds(D2D_RECT_F defaultBounds)
+    {
+        var bounds = defaultBounds;
+        var parent = Parent;
+        while (parent != null)
+        {
+            if (parent.ClipChildren)
+            {
+                var clip = parent.AbsoluteRenderBounds;
+                if (!clip.IsValid)
+                {
+                    clip = parent.AbsoluteRenderRect;
+                }
+
+                if (clip.IsValid)
+                {
+                    bounds = bounds.Intersect(clip);
+                    if (bounds.IsEmpty)
+                        return bounds;
+                }
+            }
+
+            parent = parent.Parent;
+        }
+
+        return bounds;
+    }
 
     /// <summary>
     /// Chooses and applies the appropriate brush to the composition visual, honoring the hover brush and

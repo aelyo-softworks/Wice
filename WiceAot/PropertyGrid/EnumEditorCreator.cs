@@ -87,6 +87,7 @@ public class EnumEditorCreator<[DynamicallyAccessedMembers(DynamicallyAccessedMe
 
                     // inject the picker visual into the dialog content.
                     host.Dialog?.Content.Children.Add(visual);
+                    visual.Focus();
                 }
 
                 // Bridge editor value changes back to the underlying property value.

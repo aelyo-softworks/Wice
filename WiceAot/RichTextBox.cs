@@ -350,6 +350,7 @@ public partial class RichTextBox : RenderVisual, IDisposable, IImmVisual
             if (rtb == null)
                 return 0;
 
+            var previous = rtb.Cursor?.Handle ?? IntPtr.Zero;
             Cursor? resolved;
             if (hcur != 0)
             {
@@ -369,7 +370,7 @@ public partial class RichTextBox : RenderVisual, IDisposable, IImmVisual
                 rtb.Cursor = resolved;
             }
 
-            return hcur;
+            return previous;
         }
 
         private static Cursor? ResolveCursor(nint handle, Cursor? current, bool fallbackToIBeam)
@@ -562,6 +563,7 @@ public partial class RichTextBox : RenderVisual, IDisposable, IImmVisual
             if (rtb == null)
                 return 0;
 
+            var previous = rtb.Cursor?.Handle.Value ?? 0;
             Cursor? resolved;
             if (hcur.Value != 0)
             {
@@ -581,7 +583,7 @@ public partial class RichTextBox : RenderVisual, IDisposable, IImmVisual
                 rtb.Cursor = resolved;
             }
 
-            return hcur.Value;
+            return previous;
         }
 
         private static Cursor? ResolveCursor(HCURSOR handle, Cursor? current)

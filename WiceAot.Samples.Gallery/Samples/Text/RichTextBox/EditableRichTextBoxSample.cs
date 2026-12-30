@@ -21,11 +21,12 @@ public partial class EditableRichTextBoxSample : Sample
         Dock.SetDockType(rtb, DockType.Top);
 
         rtb.RtfText = @"{\rtf1\ansi\deff0
-{\colortbl;\red0\green0\blue0;\red0\green102\blue204;}
-Click here and start editing!\par
-Try \b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone , \cf2 undo/redo (Ctrl+Z/Y)\cf1 , and copy/paste!
-}";
+            {\colortbl;\red0\green0\blue0;\red0\green102\blue204;}
+            Click here and start editing!\par
+            Try \b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone , \cf2 undo/redo (Ctrl+Z/Y)\cf1 , and copy/paste!
+            }";
 
+        // remove from display start
         var toolbar = new Dock
         {
             LastChildFill = false,
@@ -62,5 +63,6 @@ Try \b bold (Ctrl+B)\b0 , \i italic (Ctrl+I)\i0 , \ul underline (Ctrl+U)\ulnone 
             Dock.SetDockType(btn, DockType.Left);
             toolbar.Children.Add(btn);
         }
+        // remove from display end
     }
 }
