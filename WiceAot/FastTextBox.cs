@@ -20,7 +20,6 @@ public partial class FastTextBox : TextBox
     private int[] _viewportLineOffsets = [];
     private int _currentLineNumber;
     private float _verticalSubLineOffset;
-    private float _lastAppliedViewerWidth;
     private Viewer? _trackedViewer;
     private string? _renderedText;
     private bool _syncingBaseText;
@@ -238,6 +237,7 @@ public partial class FastTextBox : TextBox
         }
 
         IsReady = true;
+        MarkSurfaceDirty();
         OnLoaded(this, e);
         Invalidate(VisualPropertyInvalidateModes.Measure);
     }
@@ -331,7 +331,7 @@ public partial class FastTextBox : TextBox
         _trackedViewer = viewer;
         if (viewer != null)
         {
-            viewer.Arranged += OnTrackedViewerArranged;
+            viewer.MouseButtonDown += OnTrackedViewerMouseButtonDown;
         }
     }
 
@@ -340,39 +340,39 @@ public partial class FastTextBox : TextBox
         var viewer = Interlocked.Exchange(ref _trackedViewer, null);
         if (viewer != null)
         {
-            viewer.Arranged -= OnTrackedViewerArranged;
+            viewer.MouseButtonDown -= OnTrackedViewerMouseButtonDown;
         }
     }
 
-    private void OnTrackedViewerArranged(object? sender, EventArgs e)
+    private void OnTrackedViewerMouseButtonDown(object? sender, MouseButtonEventArgs e)
     {
-        if (HasFallback || _trackedViewer == null || Width.IsSet())
+        if (e.Handled || HasFallback || !IsEnabled || !IsReady || (!IsEditable && !IsFocusable))
             return;
 
-        var viewerWidth = _trackedViewer.ArrangedRect.Width;
-        if (!viewerWidth.IsSet() || viewerWidth <= 0)
+        if (e.Button != MouseButton.Left)
             return;
 
-        var floored = (float)Math.Floor(viewerWidth);
-        if (Math.Abs(floored - _lastAppliedViewerWidth) > 1f)
+        Focus();
+        OnMouseButtonDown(this, e);
+    }
+
+    private float GetViewportHeight()
+    {
+        if (Parent is Viewer viewer)
         {
-            _lastAppliedViewerWidth = floored;
-            var win = Window;
-            if (win != null)
-            {
-                win.RunTaskOnMainThread(() =>
-                {
-                    if (Window != null && !HasFallback)
-                    {
-                        Invalidate(VisualPropertyInvalidateModes.Measure);
-                    }
-                }, startNew: true);
-            }
-            else
-            {
-                Invalidate(VisualPropertyInvalidateModes.Measure);
-            }
+            var rect = viewer.ArrangedRect;
+            if (rect.IsValid && rect.Height > 0)
+                return rect.Height;
+
+            if (viewer._lastArrangeRect.HasValue && viewer._lastArrangeRect.Value.Height > 0)
+                return viewer._lastArrangeRect.Value.Height;
         }
+
+        var clip = ParentsAbsoluteClipRect;
+        if (clip.HasValue && clip.Value.Height > 0)
+            return clip.Value.Height;
+
+        return 0f;
     }
 
     /// <summary>
@@ -394,15 +394,16 @@ public partial class FastTextBox : TextBox
             return base.ClampCompositionSurfaceSize(size, out maxed);
 
         size = base.ClampCompositionSurfaceSize(size, out maxed);
-        var clip = ParentsAbsoluteClipRect;
-        if (clip.HasValue)
+        var viewportHeight = GetViewportHeight();
+        if (viewportHeight > 0 && size.height > viewportHeight)
         {
-            var clipHeight = clip.Value.Height;
-            if (clipHeight > 0 && size.height > clipHeight)
-            {
-                size.height = clipHeight;
-                maxed = true;
-            }
+            size.height = viewportHeight;
+            maxed = true;
+        }
+        else if (viewportHeight <= 0 && ParentsAbsoluteClipRect is { IsEmpty: true } && size.height > 1f)
+        {
+            size.height = 1f;
+            maxed = true;
         }
 
         return size;
@@ -421,26 +422,6 @@ public partial class FastTextBox : TextBox
 
         var sv = GetViewerParent();
         TrackViewer(sv?.Viewer);
-        if (sv != null && !Width.IsSet())
-        {
-            var viewerWidth = sv.Viewer.ArrangedRect.Width;
-            if (!viewerWidth.IsSet() || viewerWidth <= 0)
-            {
-                viewerWidth = _lastAppliedViewerWidth;
-            }
-
-            if (viewerWidth > 0)
-            {
-                var floored = (float)Math.Floor(viewerWidth);
-                _lastAppliedViewerWidth = floored;
-                if (floored > size.width)
-                {
-                    size.width = floored;
-                }
-            }
-        }
-
-        Invalidate(VisualPropertyInvalidateModes.Render);
         return size;
     }
 
@@ -505,10 +486,10 @@ public partial class FastTextBox : TextBox
         if (HasFallback)
             return base.GetLayout(maxWidth, maxHeight);
 
-        var clipHeight = ParentsAbsoluteClipRect?.Height;
-        if (clipHeight.HasValue && clipHeight.Value > 0)
+        var viewportHeight = GetViewportHeight();
+        if (viewportHeight > 0)
         {
-            maxHeight = Math.Min(maxHeight, clipHeight.Value);
+            maxHeight = Math.Min(maxHeight, viewportHeight);
         }
 
         var effectiveHeight = maxHeight + _verticalSubLineOffset;
@@ -645,14 +626,10 @@ public partial class FastTextBox : TextBox
         if (HasFallback)
             return size;
 
-        var clip = ParentsAbsoluteClipRect;
-        if (clip.HasValue)
+        var viewportHeight = GetViewportHeight();
+        if (viewportHeight > 0 && size.height > viewportHeight)
         {
-            var clipHeight = clip.Value.Height;
-            if (clipHeight > 0 && size.height > clipHeight)
-            {
-                size.height = clipHeight;
-            }
+            size.height = viewportHeight;
         }
 
         return size;
@@ -2200,7 +2177,8 @@ public partial class FastTextBox : TextBox
                 wrapping = DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP;
             }
 
-            if (_isParsed && _parsedConstraint == constraint && ParsedWrapping == wrapping && !refresh)
+            if (_isParsed && ParsedWrapping == wrapping && !refresh &&
+                (wrapping == DWRITE_WORD_WRAPPING.DWRITE_WORD_WRAPPING_NO_WRAP || _parsedConstraint == constraint))
                 return _parsedSize;
 
             var metrics = ComputeMetrics();

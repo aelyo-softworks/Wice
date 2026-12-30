@@ -19,6 +19,134 @@ namespace WiceAot.UnitTests;
 public class FastTextBoxEditingTests(ITestOutputHelper output)
 {
     [Fact]
+    public void Gallery_FastTextBoxPage_ScrollAndResizePerformance()
+    {
+        var originalExitAll = Application.ExitAllOnLastWindowRemoved;
+        var originalShowFatal = Application.ShowFatalErrorsOnUnhandledException;
+        Application.ExitAllOnLastWindowRemoved = false;
+        Application.ShowFatalErrorsOnUnhandledException = false;
+        Application.ClearErrors();
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var app = new Application { ExitOnLastWindowRemoved = false };
+                using var win = new GalleryWindow();
+                try
+                {
+                    win.ResizeClient(1300, 800);
+                    Pump(150);
+
+                    var textHeader = win.AllChildren.OfType<SymbolHeader>().First(h => h.Data is TextPage);
+                    textHeader.IsSelected = true;
+                    Pump(80);
+
+                    var textPage = (TextPage)textHeader.Data!;
+                    var ftbSampleBtn = textPage.AllChildren.OfType<SampleButton>().First(b => b.AllChildren.OfType<TextBox>().Any(t => t.Text == "FastTextBox"));
+                    var btnRect = ftbSampleBtn.AbsoluteRenderBounds;
+                    ClickAt(win, (int)(btnRect.left + btnRect.Width / 2), (int)(btnRect.top + btnRect.Height / 2));
+                    Pump(200);
+
+                    var sampleListVisual = win.AllChildren.OfType<SampleListVisual>().First();
+                    var outerSv = sampleListVisual.AllChildren.OfType<ScrollViewer>().First();
+                    var ftbs = sampleListVisual.AllChildren.OfType<FastTextBox>().ToList();
+                    foreach (var f in ftbs)
+                    {
+                        WaitUntilReady(f);
+                    }
+                    Pump(100);
+
+                    var roFtb = ftbs.Single(f => !f.IsEditable);
+                    var editFtb = ftbs.Single(f => f.IsEditable);
+                    output.WriteLine($"BEFORE SCROLL: roFtb.CV.Size={roFtb.CompositionVisual?.Size}, editFtb.CV.Size={editFtb.CompositionVisual?.Size}, editFtb.ParentsClip={editFtb.ParentsAbsoluteClipRect}");
+                    Assert.True(roFtb.CompositionVisual!.Size.Y <= 400f, $"Expected roFtb surface height clamped to viewport, got {roFtb.CompositionVisual.Size.Y}");
+                    Assert.True(editFtb.CompositionVisual!.Size.Y <= 400f, $"Expected editFtb surface height clamped to viewport even when off-screen, got {editFtb.CompositionVisual.Size.Y}");
+
+                    // Scroll down step-by-step from 0 to max to expose editFtb.
+                    var maxScroll = outerSv.VerticalMaxOffset;
+                    var maxStepMs = 0.0;
+                    var totalScrollMs = 0.0;
+                    var worstStepOffset = 0f;
+                    for (var i = 1; i <= 25; i++)
+                    {
+                        var off = maxScroll * i / 25f;
+                        var sw = Stopwatch.StartNew();
+                        outerSv.VerticalOffset = off;
+                        PumpUntilIdle();
+                        sw.Stop();
+                        var ms = sw.Elapsed.TotalMilliseconds;
+                        totalScrollMs += ms;
+                        if (ms > maxStepMs)
+                        {
+                            maxStepMs = ms;
+                            worstStepOffset = off;
+                        }
+                    }
+                    output.WriteLine($"SCROLL (25 steps): total={totalScrollMs:F1}ms, maxStep={maxStepMs:F1}ms at offset={worstStepOffset:F0}, roFtb.CV.Size={roFtb.CompositionVisual?.Size}, editFtb.CV.Size={editFtb.CompositionVisual?.Size}");
+                    Assert.True(roFtb.CompositionVisual!.Size.Y <= 400f, $"Expected roFtb surface height still clamped when scrolled off-screen, got {roFtb.CompositionVisual.Size.Y}");
+                    Assert.True(editFtb.CompositionVisual!.Size.Y <= 400f, $"Expected editFtb surface height clamped after scroll, got {editFtb.CompositionVisual.Size.Y}");
+
+                    // Resize app width across 20 steps.
+                    var maxResizeMs = 0.0;
+                    var totalResizeMs = 0.0;
+                    for (var i = 0; i < 20; i++)
+                    {
+                        var w = 1300 - i * 20;
+                        var sw = Stopwatch.StartNew();
+                        win.ResizeClient(w, 800);
+                        PumpUntilIdle();
+                        sw.Stop();
+                        var ms = sw.Elapsed.TotalMilliseconds;
+                        totalResizeMs += ms;
+                        if (ms > maxResizeMs)
+                        {
+                            maxResizeMs = ms;
+                        }
+                    }
+                    output.WriteLine($"RESIZE (20 steps): total={totalResizeMs:F1}ms, avg={totalResizeMs / 20.0:F1}ms, max={maxResizeMs:F1}ms");
+                }
+                finally
+                {
+                    win.Destroy();
+                    Pump(50);
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "FTB perf test timed out.");
+
+        Application.ExitAllOnLastWindowRemoved = originalExitAll;
+        Application.ShowFatalErrorsOnUnhandledException = originalShowFatal;
+        if (failure != null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private static void PumpUntilIdle()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var count = 0;
+            while (WiceCommons.PeekMessageW(out var msg, HWND.Null, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE).Value != 0)
+            {
+                WiceCommons.TranslateMessage(msg);
+                WiceCommons.DispatchMessageW(msg);
+                count++;
+            }
+            if (count == 0)
+                break;
+        }
+    }
+
+    [Fact]
     public void Gallery_HomeCursorAndFastTextBoxButtonsCursor_AreCorrect()
     {
         var originalExitAll = Application.ExitAllOnLastWindowRemoved;
@@ -98,9 +226,18 @@ public class FastTextBoxEditingTests(ITestOutputHelper output)
 
                     // 3. When window is wide, FastTextBox fills the viewport width right up to the scrollbar.
                     output.WriteLine($"DIAG: editFtb.Parent={editFtb.Parent?.GetType().Name}, gp={editFtb.Parent?.Parent?.GetType().Name}, viewerAR={innerSv.Viewer.ArrangedRect}, ftbWidth={editFtb.Width}, ftbDesired={editFtb.DesiredSize}, ftbAR={editFtb.ArrangedRect}, ftbARB={editFtb.AbsoluteRenderBounds}");
-                    Assert.True(
-                        editFtb.AbsoluteRenderBounds.Width >= innerSv.Viewer.AbsoluteRenderBounds.Width - 2f,
-                        $"Expected FastTextBox width ({editFtb.AbsoluteRenderBounds.Width}) to fill viewer width ({innerSv.Viewer.AbsoluteRenderBounds.Width})");
+
+                    // clicking empty white area inside viewer to the right of text focuses editFtb.
+                    if (innerSv.Viewer.AbsoluteRenderBounds.Width > editFtb.AbsoluteRenderBounds.Width + 20)
+                    {
+                        undoBtn.Focus();
+                        Pump(30);
+                        var rightClickX = (int)(innerSv.Viewer.AbsoluteRenderBounds.right - 10);
+                        var rightClickY = (int)(innerSv.Viewer.AbsoluteRenderBounds.top + 20);
+                        ClickAt(win, rightClickX, rightClickY);
+                        Pump(50);
+                        Assert.True(editFtb.IsFocused, "Clicking empty white area inside FastTextBox ScrollViewer should focus FastTextBox.");
+                    }
 
                     // 4. Shrinking the window keeps the FastTextBox vertical scrollbar visible inside the window.
                     win.ResizeClient(750, 800);
