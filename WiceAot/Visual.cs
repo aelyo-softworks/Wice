@@ -3711,9 +3711,22 @@ public partial class Visual : BaseObject
             // transform bounds using render/composition transformations
             // note we don't support full hittesting (rotation, geometries, etc.)
 
-            if (scale.X != 1 || scale.Y != 1)
+            if (scale.X != 1 || scale.Y != 1 || rotAngleDeg != 0 || tm.HasValue)
             {
-                var tx = Matrix4x4.CreateScale(scale);
+                var origin = new Vector3(renderBounds.left, renderBounds.top, 0);
+                var center = origin + cv.CenterPoint;
+                var tx = Matrix4x4.CreateScale(scale, center);
+                if (rotAngleDeg != 0)
+                {
+                    var rotAngleRad = rotAngleDeg * (float)(Math.PI / 180.0);
+                    tx *= Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateFromAxisAngle(rotAxis, rotAngleRad) * Matrix4x4.CreateTranslation(center);
+                }
+
+                if (tm.HasValue)
+                {
+                    tx *= Matrix4x4.CreateTranslation(-origin) * tm.Value * Matrix4x4.CreateTranslation(origin);
+                }
+
                 renderBounds = renderBounds.TransformToBounds(ref tx);
             }
 
@@ -3725,22 +3738,6 @@ public partial class Visual : BaseObject
                     renderBounds.top + renderOffset.Y,
                     renderBounds.right + renderOffset.X,
                     renderBounds.bottom + renderOffset.Y);
-            }
-
-            if (rotAngleDeg != 0)
-            {
-                var rotAngleRad = rotAngleDeg * (float)(Math.PI / 180.0);
-                var tx = Matrix4x4.CreateFromAxisAngle(rotAxis, rotAngleRad);
-                if (tm.HasValue)
-                {
-                    tx *= tm.Value;
-                }
-                renderBounds = renderBounds.TransformToBounds(ref tx);
-            }
-            else if (tm.HasValue)
-            {
-                var tx = tm.Value;
-                renderBounds = renderBounds.TransformToBounds(ref tx);
             }
 
             if (!renderBounds.IsEmpty)

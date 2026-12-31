@@ -290,10 +290,10 @@ public static partial class WiceCommons
     public static extern BOOL GetMonitorInfoW(HMONITOR hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32")]
-    public static extern HRESULT SetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
+    public static extern BOOL SetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
     [DllImport("user32")]
-    public static extern HRESULT GetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
+    public static extern BOOL GetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
     [DllImport("user32")]
     public static extern BOOL GetIconInfo(HICON hIcon, out ICONINFO piconinfo);
@@ -521,7 +521,7 @@ public static partial class WiceCommons
     public static HWND CreateWindowExW(WINDOW_EX_STYLE dwExStyle, PWSTR lpClassName, PWSTR lpWindowName, WINDOW_STYLE dwStyle, int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, nint lpParam) => Functions.CreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     public static BOOL DwmDefWindowProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam, out LRESULT plResult) => Functions.DwmDefWindowProc(hWnd, msg, wParam, lParam, out plResult);
     public static nuint SetTimer(HWND hWnd, nuint nIDEvent, uint uElapse, TIMERPROC? lpTimerFunc) => Functions.SetTimer(hWnd, nIDEvent, uElapse, lpTimerFunc);
-    public static HRESULT SetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data) => Functions.SetWindowCompositionAttribute(hwnd, ref data);
+    public static BOOL SetWindowCompositionAttribute(HWND hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data) => Functions.SetWindowCompositionAttribute(hwnd, ref data);
     public static HRESULT DwmSetWindowAttribute(HWND hwnd, uint dwAttribute, nint pvAttribute, uint cbAttribute) => Functions.DwmSetWindowAttribute(hwnd, dwAttribute, pvAttribute, cbAttribute);
     public static BOOL DeleteObject(HGDIOBJ ho) => Functions.DeleteObject(ho);
     public static int GetObjectW(HGDIOBJ h, int c, nint pv) => Functions.GetObjectW(h, c, pv);

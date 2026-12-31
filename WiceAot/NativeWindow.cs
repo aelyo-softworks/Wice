@@ -1493,7 +1493,7 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
             cbData = sizeof(ACCENT_POLICY),
             pvData = (nint)(&accent)
         };
-        WiceCommons.SetWindowCompositionAttribute(hwnd, ref data).ThrowOnError();
+        WiceCommons.SetWindowCompositionAttribute(hwnd, ref data);
     }
 
     /// <summary>
@@ -1518,7 +1518,7 @@ public sealed partial class NativeWindow : IEquatable<NativeWindow>, IDropTarget
             cbData = sizeof(ACCENT_POLICY),
             pvData = (nint)(&accent)
         };
-        WiceCommons.SetWindowCompositionAttribute(hwnd, ref data).ThrowOnError();
+        WiceCommons.SetWindowCompositionAttribute(hwnd, ref data);
     }
 
     private delegate bool EnumWindowsProc(IntPtr handle, IntPtr lParam);
